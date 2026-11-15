@@ -24,6 +24,9 @@ use crate::net::protocol::Structure;
 const FLOOR_H: f32 = 1.55;
 
 pub struct Town {
+    spinners: Vec<(Gd<Node3D>, Vector3, f32)>,
+    flames: Vec<(Gd<OmniLight3D>, f32)>,
+    t: f32,
     lamps: Vec<Gd<OmniLight3D>>,
     windows: Gd<StandardMaterial3D>,
     lanterns: Gd<StandardMaterial3D>,
@@ -31,19 +34,23 @@ pub struct Town {
     night: f32,
 }
 
-struct Ctx<'a> {
-    root: Gd<Node3D>,
+pub(super) struct Ctx<'a> {
+    pub(super) root: Gd<Node3D>,
     lib: &'a ContentLibrary,
     windows: Vec<Transform3D>,
     walls_tf: Vec<Transform3D>,
     merlons: Vec<Transform3D>,
     lamps: Vec<Gd<OmniLight3D>>,
     hands: Vec<(Gd<Node3D>, f32)>,
-    lantern_mat: Gd<StandardMaterial3D>,
+    pub(super) lantern_mat: Gd<StandardMaterial3D>,
+    /// Nodes that turn forever: windmill sails, rift rings, waystone gems.
+    pub(super) spinners: Vec<(Gd<Node3D>, Vector3, f32)>,
+    /// Fire lights that flicker: campfires, braziers, altars.
+    pub(super) flames: Vec<(Gd<OmniLight3D>, f32)>,
 }
 
 impl Ctx<'_> {
-    fn add(
+    pub(super) fn add(
         &mut self,
         mesh: Gd<Mesh>,
         mat: &Gd<StandardMaterial3D>,
@@ -53,7 +60,7 @@ impl Ctx<'_> {
         self.root.add_child(&mi);
         mi
     }
-    fn mat(&self, tex: &str, color: &str, uv: f32) -> Gd<StandardMaterial3D> {
+    pub(super) fn mat(&self, tex: &str, color: &str, uv: f32) -> Gd<StandardMaterial3D> {
         match tex {
             "plaster" | "timber" | "wood" | "stone_blocks" | "sandstone" | "marble" | "stone"
             | "moss" => {
@@ -68,7 +75,7 @@ impl Ctx<'_> {
             _ => self.lib.material(tex, parse_color(color), uv, false),
         }
     }
-    fn lamp(&mut self, pos: Vector3, color: Color, range: f32) {
+    pub(super) fn lamp(&mut self, pos: Vector3, color: Color, range: f32) {
         let mut l = models::light(color, 0.0, range);
         l.set_position(pos);
         l.set_param(Param::ATTENUATION, 1.4);
@@ -506,7 +513,7 @@ fn build_structure(ctx: &mut Ctx, s: &Structure) {
         s.y as f32 + s.h as f32 / 2.0,
     );
     match s.kind.as_str() {
-        "house" | "shop" | "barracks" | "temple" | "tavern" | "smithy" => {
+        "house" | "shop" | "barracks" | "temple" | "tavern" | "smithy" | "hut" => {
             let floors = s.floors.max(1);
             let (c, w, d, top) = house(ctx, s, floors, None);
             let (dp, dyaw) = door_pos(c, w, d, s.door);
@@ -1089,7 +1096,9 @@ fn build_structure(ctx: &mut Ctx, s: &Structure) {
                 );
             }
         }
-        _ => {}
+        _ => {
+            super::poi::build(ctx, s, center, base);
+        }
     }
 }
 
@@ -1163,6 +1172,8 @@ impl Town {
             lamps: Vec::new(),
             hands: Vec::new(),
             lantern_mat: lantern_mat.clone(),
+            spinners: Vec::new(),
+            flames: Vec::new(),
         };
         for s in structures {
             build_structure(&mut ctx, s);
@@ -1191,6 +1202,8 @@ impl Town {
             merlons,
             lamps,
             hands,
+            spinners,
+            flames,
             ..
         } = ctx;
         multimesh(
@@ -1222,11 +1235,28 @@ impl Town {
             false,
         );
         Town {
+            spinners,
+            flames,
+            t: 0.0,
             lamps,
             windows: window_mat,
             lanterns: lantern_mat,
             hands,
             night: -1.0,
+        }
+    }
+
+    /// Turns windmills and rifts and makes fires flicker.
+    pub fn animate(&mut self, delta: f32) {
+        self.t += delta;
+        for (n, axis, speed) in &mut self.spinners {
+            n.rotate_object_local(*axis, *speed * delta);
+        }
+        let t = self.t;
+        for (i, (l, base)) in self.flames.iter_mut().enumerate() {
+            let k = i as f32 * 1.7;
+            let f = 0.82 + 0.12 * (t * 9.0 + k).sin() + 0.06 * (t * 23.0 + k * 3.0).sin();
+            l.set_param(Param::ENERGY, *base * f);
         }
     }
 

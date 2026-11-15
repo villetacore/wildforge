@@ -8,7 +8,8 @@ use godot::prelude::*;
 
 use crate::content::parse_color;
 use crate::net::protocol::{
-    DungeonInfo, NpcInfo, PortalLink, RecipeDef, Stack, Structure, TownInfo, WelcomeMsg, You,
+    DungeonInfo, NpcInfo, PoiInfo, PortalLink, RecipeDef, Stack, Structure, TownInfo, WaystoneInfo,
+    WelcomeMsg, You,
 };
 use crate::net::Catalog;
 use crate::world::terrain::terrain_color;
@@ -27,6 +28,8 @@ pub struct Session {
     pub dungeons: Vec<DungeonInfo>,
     pub portals: Vec<PortalLink>,
     pub npcs: Vec<NpcInfo>,
+    pub pois: Vec<PoiInfo>,
+    pub waystones: Vec<WaystoneInfo>,
     pub you: You,
     pub inventory: Vec<Stack>,
     pub equip: HashMap<String, Stack>,
@@ -53,6 +56,8 @@ impl Session {
             dungeons: w.dungeons,
             portals: w.portals,
             npcs: w.npcs,
+            pois: w.pois,
+            waystones: w.waystones,
             you: You::default(),
             inventory: Vec::new(),
             equip: HashMap::new(),
@@ -169,7 +174,7 @@ impl Session {
                 .iter()
                 .any(|d| x >= d.x && y >= d.y && x < d.x + d.size && y < d.y + d.size)
             {
-                c = Color::from_rgb(0.1, 0.25, 0.45); // dungeons are hidden under the sea
+                c = terrain_color(1); // dungeons are hidden under the sea
             }
             bytes[i * 3] = (c.r.clamp(0.0, 1.0) * 255.0) as u8;
             bytes[i * 3 + 1] = (c.g.clamp(0.0, 1.0) * 255.0) as u8;

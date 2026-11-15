@@ -249,7 +249,7 @@ func TestSpellsCostManaAndHurt(t *testing.T) {
 	var id int64
 	var e *Enemy
 	for eid, en := range g.enemies {
-		if en.Dungeon < 0 && en.Elem.ID != "fire" {
+		if en.Dungeon < 0 && en.Elem.ID != "fire" && en.Respawns && g.world.Free(en.X+3, en.Y) && g.world.ClearLine(en.X+3, en.Y, en.X, en.Y) {
 			id, e = eid, en
 			break
 		}

@@ -27,7 +27,9 @@ type Player struct {
 	Dialog   int64
 	Zone     int
 	invSig   string
-	God      bool // dev: ignore damage
+	God      bool           // dev: ignore damage
+	declined map[int64]bool // NPCs whose quest offers were turned down this session
+	discT    float64
 	Lang     string
 	tr       *i18n.Table
 	A        Action
@@ -100,7 +102,7 @@ func (g *Game) join(ev event) {
 		T: "welcome", ID: p.ID, Name: p.Name, Size: g.world.Size,
 		Heights: g.world.Heights, Portals: g.world.Portals, Terrain: g.terrainEnc, Nodes: g.nodesEnc, Zones: g.zonesEnc,
 		Depleted: g.world.Depleted(), Structures: g.world.Structures, Towns: g.world.Towns, Dungeons: g.world.Dungeons,
-		NPCs: g.npcViews(), Content: g.pack,
+		NPCs: g.npcViews(), POIs: g.world.POIs, Waystones: g.world.Waystones, Content: g.pack,
 	})
 	// Dungeons may have reshuffled since the world was encoded.
 	for _, d := range g.world.Dungeons {
@@ -116,6 +118,7 @@ func (g *Game) join(ev event) {
 		g.summonPet(p, idx)
 	}
 	g.ensureContractTargets(p)
+	g.ensureQuestTargets(p)
 	if !ch.Look.Done {
 		g.openMenu(p, "look")
 	}
@@ -130,7 +133,7 @@ func (g *Game) leave(id int64) {
 		delete(g.pets, p.Pet.ID)
 	}
 	for eid, e := range g.enemies {
-		if e.ContractOwner == id {
+		if e.ContractOwner == id || e.QuestOwner == id {
 			delete(g.enemies, eid)
 		}
 	}
@@ -282,5 +285,18 @@ func (g *Game) tickPlayers() {
 			p.Target = 0
 		}
 		g.pickupNear(p)
+		if p.discT -= dt; p.discT <= 0 {
+			p.discT = 0.5
+			if !g.world.Underground(c.X, c.Y) {
+				g.tickDiscovery(p)
+			}
+			if g.world.Underground(c.X, c.Y) {
+				for i := range c.Quests {
+					if g.questAdvance(p, i) != "" {
+						break
+					}
+				}
+			}
+		}
 	}
 }

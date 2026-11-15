@@ -147,6 +147,10 @@ func (g *Game) killEnemy(p *Player, id int64, e *Enemy) {
 	case e.Respawns:
 		g.enemyTimers = append(g.enemyTimers, g.pack.World.EnemyRespawn)
 	}
+	if e.Camp > 0 {
+		g.campKill(p, id, e)
+	}
+	g.eventKill(p, id)
 	if e.Explode > 0 {
 		g.addFx("nova", e.X, e.Y, "")
 		for _, o := range g.players {
@@ -162,6 +166,11 @@ func (g *Game) onEnemyKilled(p *Player, e *Enemy) {
 	c := p.Ch
 	c.Kills++
 	xp := int(e.XP * float64(e.Level) * (1 + p.S.XP))
+	moon := 1.0
+	if g.bloodMoon() {
+		moon = 1.5
+		xp = int(float64(xp) * moon)
+	}
 	// Gray monsters far below your level give little experience.
 	if diff := c.Level - e.Level; diff > 4 {
 		xp = max(1, xp/(diff-2))
@@ -169,7 +178,7 @@ func (g *Game) onEnemyKilled(p *Player, e *Enemy) {
 	g.giveXP(p, xp)
 	g.petGainXP(p, xp/2)
 	gp := g.pack.World.GoldPerLevel
-	gold := float64(e.Level*randInt(gp[0], gp[1])) * e.GoldMult * (1 + p.S.Gold) * math.Max(1, g.rankDef(e.Rank).Loot*0.6)
+	gold := float64(e.Level*randInt(gp[0], gp[1])) * e.GoldMult * (1 + p.S.Gold) * math.Max(1, g.rankDef(e.Rank).Loot*0.6) * moon
 	g.dropOnGround(content.Stack{Item: "gold", Qty: int(gold)}, e.X, e.Y)
 	for _, d := range e.Fam.Drops {
 		if rand.Float64() < d.Chance*(1+p.S.MF*0.5) {
@@ -200,6 +209,7 @@ func (g *Game) onEnemyKilled(p *Player, e *Enemy) {
 		}
 	}
 	g.contractKill(p, e)
+	g.questKill(p, e)
 }
 
 func (g *Game) giveXP(p *Player, xp int) {

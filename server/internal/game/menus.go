@@ -332,12 +332,16 @@ func (g *Game) journalMenu(p *Player, opt string) {
 			}
 		}
 	}
-	text := "Contracts are offered on boards in every town tavern."
+	if id, ok := strings.CutPrefix(opt, "qabandon:"); ok {
+		g.abandonQuest(p, id)
+	}
+	text := fmt.Sprintf("Quests: %d active, %d completed. Story quests are marked in orange; follow the gold markers on the map (M).\nContracts are offered on boards in every town tavern.", len(c.Quests), len(c.DoneQuests))
 	if len(c.Contracts) == 0 {
 		text += "\n\nYou have no active contracts."
 	}
-	d := menuDialog("journal", "Contracts", text)
+	d := menuDialog("journal", "Journal", text)
 	d.Sub = "L"
+	g.questJournal(p, d)
 	for _, ct := range c.Contracts {
 		status := fmt.Sprintf("%d/%d", ct.Have, ct.Need)
 		color := "#e0d0a0"

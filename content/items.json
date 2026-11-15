@@ -89,5 +89,9 @@
   { "id": "tome_smite",         "name": "Tome: Smite",           "type": "tome", "stack": 1, "spell": "smite",          "price": 380, "color": "#fff3b0", "desc": "Teaches Smite" },
   { "id": "tome_greater_heal",  "name": "Tome: Greater Heal",    "type": "tome", "stack": 1, "spell": "greater_heal",   "price": 500, "color": "#5aff7a", "desc": "Teaches Greater Heal" },
   { "id": "tome_meteor",        "name": "Tome: Meteor",          "type": "tome", "stack": 1, "spell": "meteor",         "price": 700, "color": "#ff5010", "desc": "Teaches Meteor" },
-  { "id": "tome_blizzard",      "name": "Tome: Blizzard",        "type": "tome", "stack": 1, "spell": "blizzard",       "price": 700, "color": "#d0f4ff", "desc": "Teaches Blizzard" }
+  { "id": "tome_blizzard",      "name": "Tome: Blizzard",        "type": "tome", "stack": 1, "spell": "blizzard",       "price": 700, "color": "#d0f4ff", "desc": "Teaches Blizzard" },
+  { "id": "ashen_token",  "name": "Ashen Token",   "type": "quest", "stack": 20, "price": 0, "color": "#8a8a8a", "desc": "A grey disc, warm to the touch. The Ashen Crown's mark." },
+  { "id": "prime_pelt",   "name": "Prime Pelt",    "type": "quest", "stack": 20, "price": 0, "color": "#a07a4a", "desc": "A flawless pelt. A hunter would want it." },
+  { "id": "hexweed_root", "name": "Hexweed Root",  "type": "quest", "stack": 20, "price": 0, "color": "#7a4a8a", "desc": "A twisted, faintly glowing root used in hexes." },
+  { "id": "waystone_charm", "name": "Waystone Charm", "type": "material", "stack": 20, "price": 12, "color": "#7ab0ff", "desc": "A chip of waystone. Travel between waystones costs nothing while you carry one (consumed)." }
 ]

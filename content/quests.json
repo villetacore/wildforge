@@ -1,0 +1,52 @@
+{
+  "story": [
+    { "id": "ash_summons", "title": "The King's Summons", "giver": { "role": "king", "zone": "vale" }, "level": 1,
+      "text": "Strangers bearing grey tokens have been seen on my roads, and my sleep is full of ash. Old tales speak of the Ashen Crown, a relic that burned a kingdom once. Go to the Collegium tower and speak with Archmage Libuse — she knows the old tales better than anyone.",
+      "steps": [ { "kind": "talk", "role": "trainer", "zone": "vale", "text": "Speak with Archmage Libuse in Velhrad" } ],
+      "reward": { "gold": 60, "xp": 80, "rep": { "crown": 100 } } },
+    { "id": "ash_tokens", "title": "Ashen Tokens", "requires": "ash_summons", "giver": { "role": "trainer", "zone": "vale" }, "level": 2,
+      "text": "Grey tokens, warm to the touch even in winter... I need to see them. The bandits of the Vale carry them like lucky charms. Bring me five.",
+      "steps": [
+        { "kind": "collect", "item": "ashen_token", "count": 5, "families": ["bandit", "cultist"], "zone": "vale", "chance": 0.45, "text": "Take Ashen Tokens from bandits in Velhrad Vale" },
+        { "kind": "talk", "role": "trainer", "zone": "vale", "text": "Bring the tokens to Archmage Libuse" } ],
+      "reward": { "gold": 90, "xp": 160, "items": { "mana_potion": 3 } } },
+    { "id": "ash_herald", "title": "The Herald in the Pines", "requires": "ash_tokens", "giver": { "role": "trainer", "zone": "vale" }, "level": 5,
+      "text": "The tokens smell of pine resin and old blood. Someone in the Darkpine Weald is handing them out. Ranger Lada of Thornwick keeps the forest's secrets — find her.",
+      "steps": [
+        { "kind": "talk", "role": "quartermaster", "zone": "weald", "text": "Find Ranger Lada in Thornwick" },
+        { "kind": "slay", "name": "Ashborn Herald Morrow", "family": "cultist", "rank": "elite", "poi": "cult_camp", "zone": "weald", "text": "Slay the Ashborn Herald at the cult camp in the Weald" },
+        { "kind": "talk", "role": "quartermaster", "zone": "weald", "text": "Report to Ranger Lada" } ],
+      "reward": { "gold": 180, "xp": 420, "rep": { "wardens": 250 } } },
+    { "id": "ash_abbey", "title": "Reliquary of the Drowned", "requires": "ash_herald", "giver": { "role": "quartermaster", "zone": "weald" }, "level": 8,
+      "text": "The herald carried a map of the Drowned Abbey with a reliquary circled in ash. Whatever lies in that crypt, the cult wants it. Get there first.",
+      "steps": [
+        { "kind": "boss", "dungeon": "mire", "text": "Defeat the master of the Drowned Abbey" },
+        { "kind": "talk", "role": "quartermaster", "zone": "mire", "text": "Show the reliquary to Elder Mossjaw in Bogmire" } ],
+      "reward": { "gold": 260, "xp": 700, "rep": { "mirefolk": 300 } } },
+    { "id": "ash_frost", "title": "Shard of the Frozen King", "requires": "ash_abbey", "giver": { "role": "quartermaster", "zone": "mire" }, "level": 12,
+      "text": "The reliquary holds a single blackened shard — one of three. The songs say the Frozen King wore another in his crown. Thane Bjorn of Frostholm will know the way.",
+      "steps": [
+        { "kind": "talk", "role": "quartermaster", "zone": "peaks", "text": "Speak with Thane Bjorn in Frostholm" },
+        { "kind": "boss", "dungeon": "peaks", "text": "Take the shard from the Halls of the Frozen King" },
+        { "kind": "talk", "role": "quartermaster", "zone": "peaks", "text": "Return to Thane Bjorn" } ],
+      "reward": { "gold": 400, "xp": 1200, "rep": { "frostkin": 350 } } },
+    { "id": "ash_ember", "title": "Through the Burning Veil", "requires": "ash_frost", "giver": { "role": "quartermaster", "zone": "peaks" }, "level": 16,
+      "text": "Two shards hum together and point south-east, to the Ashen Reach. Magister Vane studies the rifts there. The last shard is not in this world at all.",
+      "steps": [
+        { "kind": "talk", "role": "quartermaster", "zone": "ash", "text": "Consult Magister Vane in Emberhold" },
+        { "kind": "visit", "dungeon": "ember", "text": "Step through the rift into the Ember Plane" },
+        { "kind": "boss", "dungeon": "ember", "text": "Defeat the lord of the Ember Plane" } ],
+      "reward": { "gold": 600, "xp": 2200, "rep": { "collegium": 400 } } },
+    { "id": "ash_crown", "title": "The Ashen Crown", "requires": "ash_ember", "giver": { "role": "quartermaster", "zone": "ash" }, "level": 18,
+      "text": "Three shards, one crown. It must never be whole again. Take them to King Radomir — the crown of Velhrad is the only fire hot enough to unmake them.",
+      "steps": [ { "kind": "talk", "role": "king", "zone": "vale", "text": "Bring the shards to King Radomir" } ],
+      "reward": { "gold": 2000, "xp": 4000, "title": "Ashbreaker", "gear": 4, "rep": { "crown": 1000 } } },
+    { "id": "shadow_whispers", "title": "Whispers from the Other Side", "giver": { "role": "witch", "zone": "mire" }, "level": 14,
+      "text": "Do you hear them? Voices in the marsh fog... There's a scar in the world out in the Mire, and the Shadow Realm leaks through it. Something big lives on the other side. Kill it, and the whispers stop.",
+      "steps": [
+        { "kind": "visit", "dungeon": "shadow", "text": "Enter the Shadow Realm through the rift in the Sunken Mire" },
+        { "kind": "boss", "dungeon": "shadow", "text": "Silence the master of the Shadow Realm" },
+        { "kind": "talk", "role": "witch", "zone": "mire", "text": "Return to the witch" } ],
+      "reward": { "gold": 500, "xp": 1800, "title": "Voidwalker", "gear": 3 } }
+  ]
+}

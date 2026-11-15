@@ -52,7 +52,7 @@ func TestDungeonsConnectedAndRegenerate(t *testing.T) {
 	pack := loadPack(t)
 	for _, seed := range []uint32{1, 7, 1337} {
 		w := Generate(seed, pack)
-		if len(w.Dungeons) != len(pack.Zones) || len(w.Portals) != 2*len(w.Dungeons) {
+		if len(w.Dungeons) != len(pack.Dungeons) || len(w.Portals) != 2*len(w.Dungeons) {
 			t.Fatalf("dungeons=%d portals=%d", len(w.Dungeons), len(w.Portals))
 		}
 		if !reflect.DeepEqual(w.Terrain, Generate(seed, pack).Terrain) {
@@ -70,8 +70,8 @@ func TestDungeonsConnectedAndRegenerate(t *testing.T) {
 				if !d.Contains(in.ToX, in.ToY) {
 					t.Fatal("portal does not lead into the dungeon")
 				}
-				size, caches := reachable(w, int(in.ToX), int(in.ToY), DungeonSize*DungeonSize+1)
-				if size > DungeonSize*DungeonSize {
+				size, caches := reachable(w, int(in.ToX), int(in.ToY), d.Size*d.Size+1)
+				if size > d.Size*d.Size {
 					t.Fatal("dungeon leaks into overworld")
 				}
 				if caches == 0 {

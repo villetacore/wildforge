@@ -25,6 +25,7 @@ type Dungeon struct {
 	Zone     int      `json:"zone"`
 	Name     string   `json:"name"`
 	Theme    string   `json:"theme"`
+	Kind     string   `json:"kind"` // dungeon, cave, dimension
 	X0       int      `json:"x"`
 	Y0       int      `json:"y"`
 	Size     int      `json:"size"`
@@ -42,49 +43,78 @@ func (d *Dungeon) Contains(x, y float64) bool {
 	return x >= float64(d.X0) && y >= float64(d.Y0) && x < float64(d.X0+d.Size) && y < float64(d.Y0+d.Size)
 }
 
-func (w *World) dungeonSlots() [][2]int {
-	n, s := w.Size, DungeonSize
-	return [][2]int{{2, 2}, {n - s - 2, 2}, {2, n - s - 2}, {n - s - 2, n - s - 2}, {n/2 - s/2 - 60, 2}, {n/2 - s/2 + 60, n - s - 2}}
+// generateDungeons digs every instanced area into its reserved square. Zone
+// dungeons get an entrance in a clearing near their town; caves and
+// dimensions are entered from a point of interest (see linkPOIEntrances).
+func (w *World) generateDungeons(seed uint32) {
+	for i, slot := range w.Slots() {
+		if slot.Size == 0 {
+			break // keep Dungeons aligned with the content definitions
+		}
+		def := w.pack.Dungeons[i]
+		d := &Dungeon{Index: i, Zone: def.ZoneIdx, Kind: def.Kind, Name: def.Name, Theme: def.Theme, X0: slot.X, Y0: slot.Y, Size: slot.Size}
+		w.Dungeons = append(w.Dungeons, d)
+		w.Portals = append(w.Portals, PortalLink{}, PortalLink{})
+		if def.Kind == "dungeon" {
+			w.townEntrance(i, seed)
+		}
+		w.RegenDungeon(i, seed+uint32(i)*7919)
+	}
 }
 
-// generateDungeons digs one dungeon per zone and an entrance near its town.
-func (w *World) generateDungeons(seed uint32) {
-	if w.Size < 2*DungeonSize+8 {
-		return
-	}
-	slots := w.dungeonSlots()
-	for zi, z := range w.pack.Zones {
-		if zi >= len(slots) {
+// townEntrance opens a dungeon's surface arch 16-24 tiles from its zone's
+// town, on dry land, with a road leading to it.
+func (w *World) townEntrance(i int, seed uint32) {
+	d := w.Dungeons[i]
+	t := w.Towns[d.Zone]
+	ex, ey := t.X+t.R+6, t.Y
+	for tries := 0; tries < 80; tries++ {
+		a := Hash(int32(i), int32(tries), seed+404) * 2 * math.Pi
+		r := t.R + 6 + float64(tries%8)
+		x, y := t.X+math.Cos(a)*r, t.Y+math.Sin(a)*r
+		if w.landScore(int(x), int(y), 3) == 1 && !w.Underground(x, y) && w.at(int(x), int(y)) != Portal {
+			ex, ey = x, y
 			break
 		}
-		d := &Dungeon{Index: zi, Zone: zi, Name: z.Dungeon.Name, Theme: z.Dungeon.Theme, X0: slots[zi][0], Y0: slots[zi][1], Size: DungeonSize}
-		w.Dungeons = append(w.Dungeons, d)
-		// Surface entrance: a clearing 16-24 tiles from the town, on dry land.
-		t := w.Towns[zi]
-		ex, ey := t.X+t.R+6, t.Y
-		for tries := 0; tries < 80; tries++ {
-			a := Hash(int32(zi), int32(tries), seed+404) * 2 * math.Pi
-			r := t.R + 6 + float64(tries%8)
-			x, y := t.X+math.Cos(a)*r, t.Y+math.Sin(a)*r
-			if w.landScore(int(x), int(y), 3) == 1 && !w.Underground(x, y) {
-				ex, ey = x, y
-				break
+	}
+	ix, iy := int(ex), int(ey)
+	for y := iy - 2; y <= iy+2; y++ {
+		for x := ix - 2; x <= ix+2; x++ {
+			if w.InBounds(x, y) && w.at(x, y) != Building {
+				w.set(x, y, Road)
 			}
 		}
-		ix, iy := int(ex), int(ey)
-		for y := iy - 2; y <= iy+2; y++ {
-			for x := ix - 2; x <= ix+2; x++ {
-				if w.InBounds(x, y) {
-					w.set(x, y, Road)
-				}
+	}
+	w.setSurface(i, float64(ix)+.5, float64(iy)+.5)
+	w.road(t.X, t.Y, d.SurfaceX, d.SurfaceY, 1)
+	w.set(ix, iy, Portal)
+}
+
+func (w *World) setSurface(i int, x, y float64) {
+	d := w.Dungeons[i]
+	d.SurfaceX, d.SurfaceY = x, y
+	w.Portals[2*i].X, w.Portals[2*i].Y = x, y
+	w.Portals[2*i+1].ToX, w.Portals[2*i+1].ToY = x, y
+	w.set(int(x), int(y), Portal)
+}
+
+// linkPOIEntrances points caves and dimensions at the portal tile of their
+// point of interest, falling back to a town entrance when none was placed.
+func (w *World) linkPOIEntrances(seed uint32) {
+	for i, d := range w.Dungeons {
+		if d.Kind == "dungeon" {
+			continue
+		}
+		linked := false
+		for _, p := range w.POIs {
+			if p.Dungeon == i {
+				w.setSurface(i, p.PX, p.PY)
+				linked = true
 			}
 		}
-		w.set(ix, iy, Portal)
-		d.SurfaceX, d.SurfaceY = float64(ix)+.5, float64(iy)+.5
-		w.Portals = append(w.Portals, PortalLink{X: d.SurfaceX, Y: d.SurfaceY}, PortalLink{ToX: d.SurfaceX, ToY: d.SurfaceY})
-		w.road(t.X, t.Y, d.SurfaceX, d.SurfaceY, 1)
-		w.set(ix, iy, Portal)
-		w.RegenDungeon(zi, seed+uint32(zi)*7919)
+		if !linked {
+			w.townEntrance(i, seed)
+		}
 	}
 }
 
@@ -103,7 +133,9 @@ func (w *World) RegenDungeon(i int, seed uint32) {
 	}
 	// Rooms.
 	d.Rooms = d.Rooms[:0]
-	for try := int32(0); try < 200 && len(d.Rooms) < 11; try++ {
+	cave := d.Kind != "dungeon" || d.Theme == "cave" || d.Theme == "mine"
+	maxRooms := 11 * S * S / (DungeonSize * DungeonSize)
+	for try := int32(0); try < 400 && len(d.Rooms) < maxRooms; try++ {
 		rw := 5 + int(rng(try, 1)*8)
 		rh := 5 + int(rng(try, 2)*8)
 		r := Room{X: ox + 3 + int(rng(try, 3)*float64(S-6-rw)), Y: oy + 3 + int(rng(try, 4)*float64(S-6-rh)), W: rw, H: rh}
@@ -119,7 +151,7 @@ func (w *World) RegenDungeon(i int, seed uint32) {
 		}
 	}
 	for _, r := range d.Rooms {
-		round := rng(int32(r.X), int32(r.Y)) < 0.3 // some caverns are rounded
+		round := cave || rng(int32(r.X), int32(r.Y)) < 0.3 // some caverns are rounded
 		for y := r.Y; y < r.Y+r.H; y++ {
 			for x := r.X; x < r.X+r.W; x++ {
 				if round {
@@ -170,6 +202,9 @@ func (w *World) RegenDungeon(i int, seed uint32) {
 		ax, ay := d.Rooms[e.a].Center()
 		bx, by := d.Rooms[e.b].Center()
 		width := 1 + int(rng(int32(k), 91)*1.99)
+		if d.Kind == "dimension" {
+			width++
+		}
 		hfirst := rng(int32(k), 92) < 0.5
 		carve := func(x, y int) {
 			for oy2 := 0; oy2 < width; oy2++ {
@@ -198,6 +233,9 @@ func (w *World) RegenDungeon(i int, seed uint32) {
 			}
 		}
 		carve(bx, by)
+	}
+	if cave {
+		w.erode(d, rng)
 	}
 	// Pillars in big halls (kept away from the centre lines so paths stay open).
 	for _, r := range d.Rooms {
@@ -265,6 +303,41 @@ func (w *World) RegenDungeon(i int, seed uint32) {
 	out := &w.Portals[i*2+1]
 	in2.ToX, in2.ToY = float64(ex)+.5, float64(ey)+.5
 	out.X, out.Y = float64(ex)+.5, float64(ey)+.5
+}
+
+// erode roughens a cave: wall tiles touching open floor crumble at random,
+// then a smoothing pass opens walls mostly surrounded by floor. Walls are
+// only ever removed, so every room stays connected.
+func (w *World) erode(d *Dungeon, rng func(a, b int32) float64) {
+	ox, oy, S := d.X0, d.Y0, d.Size
+	open := func(x, y int) int {
+		n := 0
+		for yy := y - 1; yy <= y+1; yy++ {
+			for xx := x - 1; xx <= x+1; xx++ {
+				if (xx != x || yy != y) && w.at(xx, yy) == DungeonFloor {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	for pass := 0; pass < 3; pass++ {
+		var flip [][2]int
+		for y := oy + 2; y < oy+S-2; y++ {
+			for x := ox + 2; x < ox+S-2; x++ {
+				if w.at(x, y) != Wall {
+					continue
+				}
+				n := open(x, y)
+				if (pass == 0 && n > 0 && rng(int32(x*31+y), int32(pass+500)) < 0.3) || n >= 5 {
+					flip = append(flip, [2]int{x, y})
+				}
+			}
+		}
+		for _, f := range flip {
+			w.set(f[0], f[1], DungeonFloor)
+		}
+	}
 }
 
 func sign(v int) int {

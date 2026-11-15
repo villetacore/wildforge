@@ -49,6 +49,10 @@ pub struct Hud {
     bigmap_marker: Gd<ColorRect>,
     bigmap_dots: Vec<Gd<Control>>,
     pub bag: super::bag::Bag,
+    tracker: Gd<RichTextLabel>,
+    shown_quests: Vec<crate::net::protocol::QuestView>,
+    event: Gd<Label>,
+    shown_waystones: Vec<usize>,
     slots: Vec<Gd<Button>>,
     spell_buttons: Vec<Gd<Button>>,
     shown_version: u64,
@@ -189,6 +193,33 @@ impl Hud {
         bigmap.set_visible(false);
         layer.add_child(&bigmap);
 
+        // Quest tracker under the minimap.
+        let mut tracker = RichTextLabel::new_alloc();
+        tracker.set_use_bbcode(true);
+        tracker.set_fit_content(true);
+        tracker.set_position(Vector2::new(SCREEN_W - 312.0, MINIMAP + 50.0));
+        tracker.set_size(Vector2::new(300.0, 0.0));
+        tracker.add_theme_font_size_override("normal_font_size", 12);
+        tracker.add_theme_font_size_override("bold_font_size", 13);
+        tracker.add_theme_constant_override("outline_size", 5);
+        tracker
+            .add_theme_color_override("font_outline_color", Color::from_rgba(0.0, 0.0, 0.0, 0.9));
+        tracker.set_mouse_filter(MouseFilter::IGNORE);
+        tracker.set_focus_mode(FocusMode::NONE);
+        layer.add_child(&tracker);
+
+        // World event banner, left of the minimap.
+        let mut event = label("", 15);
+        event.set_position(Vector2::new(SCREEN_W - MINIMAP - 372.0, 14.0));
+        event.set_size(Vector2::new(340.0, 40.0));
+        event.set_horizontal_alignment(godot::global::HorizontalAlignment::RIGHT);
+        event.set_autowrap_mode(godot::classes::text_server::AutowrapMode::WORD);
+        event.add_theme_constant_override("outline_size", 7);
+        event.add_theme_color_override("font_outline_color", Color::from_rgb(0.0, 0.0, 0.0));
+        event.add_theme_color_override("font_color", Color::from_rgb(1.0, 0.45, 0.35));
+        event.set_mouse_filter(MouseFilter::IGNORE);
+        layer.add_child(&event);
+
         // The bag (I): grid inventory with icons and the equipment paper-doll.
         let bag = super::bag::Bag::build(&mut layer, q, 36);
 
@@ -296,6 +327,10 @@ impl Hud {
             bigmap_marker,
             bigmap_dots: Vec::new(),
             bag,
+            tracker,
+            shown_quests: Vec::new(),
+            event,
+            shown_waystones: Vec::new(),
             slots,
             spell_buttons,
             shown_version: u64::MAX,
@@ -348,9 +383,10 @@ impl Hud {
     }
 
     fn update_marks(&mut self, s: &Session) {
-        if s.you.marks == self.shown_marks {
+        if s.you.marks == self.shown_marks && s.you.waystones == self.shown_waystones {
             return;
         }
+        self.shown_waystones = s.you.waystones.clone();
         for mut d in self.mark_dots.drain(..) {
             d.queue_free();
         }
@@ -372,7 +408,7 @@ impl Hud {
             big.set_position(Vector2::new(m.x / n * BIGMAP - 4.5, m.y / n * BIGMAP - 4.5));
             big.set_tooltip_text(&m.label);
             self.bigmap_rect.add_child(&big);
-            let mut text = label(&m.label, 10);
+            let mut text = label(&tr(&m.label), 10);
             text.set_position(Vector2::new(m.x / n * BIGMAP + 6.0, m.y / n * BIGMAP - 7.0));
             text.add_theme_constant_override("outline_size", 4);
             text.add_theme_color_override("font_outline_color", Color::from_rgb(0.0, 0.0, 0.0));
@@ -380,6 +416,54 @@ impl Hud {
             self.bigmap_rect.add_child(&text);
             self.bigmap_dots.push(big.upcast());
             self.bigmap_dots.push(text.upcast());
+        }
+        // Points of interest and waystones on the world map.
+        for p in &s.pois {
+            let (glyph, color) = match p.kind.as_str() {
+                "farm" | "lodge" | "hermit" | "witch_hut" | "nomads" => ("⌂", "#e8d8a8"),
+                "bandit_camp" | "cult_camp" => ("✕", "#ff7a5a"),
+                "ruins" => ("▲", "#c8c0b0"),
+                "shrine" => ("✦", "#ffe8a0"),
+                "mine" | "cave" => ("●", "#c8a878"),
+                "rift" => ("◎", "#c88aff"),
+                _ => ("•", "#ffffff"),
+            };
+            let mut g = label(glyph, 11);
+            g.set_position(Vector2::new(p.x / n * BIGMAP - 4.0, p.y / n * BIGMAP - 9.0));
+            g.add_theme_color_override("font_color", parse_color(color));
+            g.add_theme_constant_override("outline_size", 4);
+            g.add_theme_color_override("font_outline_color", Color::from_rgb(0.0, 0.0, 0.0));
+            g.set_tooltip_text(&tr(&p.name));
+            self.bigmap_rect.add_child(&g);
+            self.bigmap_dots.push(g.upcast());
+            if p.dungeon >= 0 {
+                let mut t = label(&tr(&p.name), 9);
+                t.set_position(Vector2::new(p.x / n * BIGMAP + 7.0, p.y / n * BIGMAP - 7.0));
+                t.add_theme_color_override("font_color", parse_color(color));
+                t.add_theme_constant_override("outline_size", 4);
+                t.add_theme_color_override("font_outline_color", Color::from_rgb(0.0, 0.0, 0.0));
+                t.set_mouse_filter(MouseFilter::IGNORE);
+                self.bigmap_rect.add_child(&t);
+                self.bigmap_dots.push(t.upcast());
+            }
+        }
+        for (i, w) in s.waystones.iter().enumerate() {
+            let known = s.you.waystones.contains(&i);
+            let mut g = label("◆", 12);
+            g.set_position(Vector2::new(w.x / n * BIGMAP - 4.0, w.y / n * BIGMAP - 9.0));
+            g.add_theme_color_override(
+                "font_color",
+                if known {
+                    Color::from_rgb(0.45, 0.8, 1.0)
+                } else {
+                    Color::from_rgba(0.5, 0.6, 0.7, 0.55)
+                },
+            );
+            g.add_theme_constant_override("outline_size", 4);
+            g.add_theme_color_override("font_outline_color", Color::from_rgb(0.0, 0.0, 0.0));
+            g.set_tooltip_text(&format!("{} · {}", tr("Waystone"), tr(&w.name)));
+            self.bigmap_rect.add_child(&g);
+            self.bigmap_dots.push(g.upcast());
         }
         // Town names on the world map.
         for t in &s.towns {
@@ -395,6 +479,55 @@ impl Hud {
             self.bigmap_dots.push(text.upcast());
         }
         self.shown_marks = s.you.marks.clone();
+    }
+
+    fn update_tracker(&mut self, s: &Session) {
+        let you = &s.you;
+        match you.events.first() {
+            Some(e) => {
+                let icon = match e.kind.as_str() {
+                    "bloodmoon" => "☾",
+                    "goblin" => "$",
+                    "rift" => "◎",
+                    _ => "⚔",
+                };
+                let t = e.t.max(0.0) as i32;
+                self.event.set_text(&format!(
+                    "{icon} {}  ·  {}:{:02}",
+                    tr(&e.name),
+                    t / 60,
+                    t % 60
+                ));
+            }
+            None => self.event.set_text(""),
+        }
+        if you.quests == self.shown_quests {
+            return;
+        }
+        self.shown_quests = you.quests.clone();
+        let mut text = String::new();
+        for q in you.quests.iter().take(5) {
+            let color = if q.story { "#ffb040" } else { "#ffd870" };
+            let progress = if q.progress.is_empty() {
+                String::new()
+            } else {
+                format!("  [color=#ffffff]{}[/color]", q.progress)
+            };
+            text.push_str(&format!(
+                "[b][color={color}]{}{}[/color][/b]\n[color=#e8e0d0]• {}[/color]{progress}\n",
+                if q.story { "◆ " } else { "" },
+                bb(&tr(&q.title)),
+                bb(&tr(&q.step))
+            ));
+        }
+        if you.quests.len() > 5 {
+            text.push_str(&format!(
+                "[color=#a09880]+{} {}[/color]",
+                you.quests.len() - 5,
+                tr("more in the journal (L)")
+            ));
+        }
+        self.tracker.set_text(&text);
     }
 
     /// Refreshes all widgets from the latest server state.
@@ -562,6 +695,12 @@ impl Hud {
             }
         }
         self.bag.update(s);
+        self.update_tracker(s);
         let _ = lib;
     }
+}
+
+/// Escapes BBCode brackets in server text.
+fn bb(s: &str) -> String {
+    s.replace('[', "[lb]")
 }

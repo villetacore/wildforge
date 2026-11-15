@@ -164,6 +164,7 @@ pub struct DungeonInfo {
     pub zone: usize,
     pub name: String,
     pub theme: String,
+    pub kind: String,
     pub x: usize,
     pub y: usize,
     pub size: usize,
@@ -302,6 +303,52 @@ pub struct You {
     pub stamina: f32,
     pub max_stamina: f32,
     pub combo: i32,
+    pub quests: Vec<QuestView>,
+    pub waystones: Vec<usize>,
+    pub events: Vec<EventView>,
+}
+
+#[derive(Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(default)]
+pub struct QuestView {
+    pub id: String,
+    pub title: String,
+    pub step: String,
+    pub progress: String,
+    pub story: bool,
+}
+
+#[derive(Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(default)]
+pub struct EventView {
+    pub kind: String,
+    pub name: String,
+    pub x: f32,
+    pub y: f32,
+    pub t: f32,
+}
+
+/// A point of interest in the wilds (farm, camp, ruins, shrine, rift...).
+#[derive(Deserialize, Debug, Clone, Default)]
+#[serde(default)]
+pub struct PoiInfo {
+    pub index: usize,
+    pub kind: String,
+    pub name: String,
+    pub zone: usize,
+    pub x: f32,
+    pub y: f32,
+    pub dungeon: i32,
+    pub waystone: i32,
+}
+
+#[derive(Deserialize, Debug, Clone, Default)]
+#[serde(default)]
+pub struct WaystoneInfo {
+    pub name: String,
+    pub zone: usize,
+    pub x: f32,
+    pub y: f32,
 }
 
 #[derive(Deserialize, Debug, Clone, Default)]
@@ -434,6 +481,10 @@ pub enum ServerMsg {
     Chat {
         from: String,
         text: String,
+        #[serde(default)]
+        id: i64,
+        #[serde(default)]
+        whisper: bool,
     },
     Died {
         lost_gold: i32,
@@ -472,5 +523,9 @@ pub struct WelcomeMsg {
     pub towns: Vec<TownInfo>,
     pub dungeons: Vec<DungeonInfo>,
     pub npcs: Vec<NpcInfo>,
+    #[serde(default)]
+    pub pois: Vec<PoiInfo>,
+    #[serde(default)]
+    pub waystones: Vec<WaystoneInfo>,
     pub content: ContentDefs,
 }

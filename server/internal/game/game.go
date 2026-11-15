@@ -88,6 +88,10 @@ type Game struct {
 	contractT   float64
 	events      chan event
 	locales     map[string]*i18n.Table
+	sideQuests  map[string]*content.QuestDef
+	camps       []*camp
+	event       *worldEvent
+	eventT      float64
 }
 
 func New(pack *content.Pack, w *world.World, saver Saver) *Game {
@@ -97,7 +101,7 @@ func New(pack *content.Pack, w *world.World, saver Saver) *Game {
 		players: map[int64]*Player{}, enemies: map[int64]*Enemy{}, npcs: map[int64]*NPC{}, pets: map[int64]*PetEnt{},
 		items: map[int64]*GroundItem{}, nodeTimers: map[int]float64{}, chestTimers: map[int]float64{},
 		dungeons: map[int]*dungeonState{}, saveT: saveInterval, contractT: contractRefresh, events: make(chan event, 1024),
-		clock: dayLength * 0.1,
+		clock: dayLength * 0.1, eventT: 200,
 	}
 	for range pack.World.EnemyCount {
 		g.spawnEnemy()
@@ -106,6 +110,8 @@ func New(pack *content.Pack, w *world.World, saver Saver) *Game {
 		g.spawnDungeon(i)
 	}
 	g.spawnNPCs()
+	g.buildSideQuests()
+	g.spawnCamps()
 	g.refreshContracts()
 	return g
 }
@@ -224,6 +230,8 @@ func (g *Game) tick() {
 	g.tickNodes()
 	g.tickRespawns()
 	g.tickDungeons()
+	g.tickCamps()
+	g.tickEvents()
 	if g.contractT -= dt; g.contractT <= 0 {
 		g.contractT = contractRefresh
 		g.refreshContracts()

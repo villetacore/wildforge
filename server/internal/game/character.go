@@ -97,6 +97,16 @@ type Character struct {
 	Title      string                    `json:"title"`
 	Bosses     int                       `json:"bosses"`
 	Migrated   int                       `json:"migrated"`
+	Quests     []QuestState              `json:"quests"`
+	DoneQuests []string                  `json:"done_quests"`
+	Waystones  []int                     `json:"waystones"`
+}
+
+// QuestState is an accepted quest: the current step and its progress.
+type QuestState struct {
+	ID    string `json:"id"`
+	Step  int    `json:"step"`
+	Count int    `json:"count"`
 }
 
 func newCharacter(pack *content.Pack) *Character {
@@ -179,6 +189,9 @@ func (c *Character) clone() *Character {
 	cp.Pets = append([]PetData(nil), c.Pets...)
 	cp.Contracts = append([]Contract(nil), c.Contracts...)
 	cp.Statuses = append([]Status(nil), c.Statuses...)
+	cp.Quests = append([]QuestState(nil), c.Quests...)
+	cp.DoneQuests = append([]string(nil), c.DoneQuests...)
+	cp.Waystones = append([]int(nil), c.Waystones...)
 	return &cp
 }
 

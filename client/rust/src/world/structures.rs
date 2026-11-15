@@ -44,6 +44,30 @@ fn theme(t: &str) -> (&'static str, &'static str, Color, Color) {
             Color::from_rgb(0.6, 0.7, 0.55),
             Color::from_rgb(0.4, 0.9, 0.7),
         ),
+        "mine" => (
+            "rocky",
+            "cobble",
+            Color::from_rgb(0.62, 0.55, 0.48),
+            Color::from_rgb(1.0, 0.7, 0.35),
+        ),
+        "cave" => (
+            "rocky",
+            "forest",
+            Color::from_rgb(0.5, 0.48, 0.42),
+            Color::from_rgb(0.95, 0.6, 0.3),
+        ),
+        "shadow" => (
+            "rocky",
+            "ash",
+            Color::from_rgb(0.28, 0.22, 0.38),
+            Color::from_rgb(0.6, 0.3, 1.0),
+        ),
+        "ember" => (
+            "rocky",
+            "lava",
+            Color::from_rgb(0.38, 0.22, 0.18),
+            Color::from_rgb(1.0, 0.42, 0.1),
+        ),
         "tomb" => (
             "sandstone",
             "sand",
@@ -97,6 +121,25 @@ fn portal_arch(root: &mut Gd<Node3D>, lib: &ContentLibrary, p: Vector3, label: &
     root.add_child(&text);
 }
 
+fn entrance_label(root: &mut Gd<Node3D>, p: Vector3, name: &str) {
+    let mut text = Label3D::new_alloc();
+    text.set_text(&format!(
+        "{}\n{}",
+        crate::i18n::tr(name),
+        crate::i18n::tr("E · Enter")
+    ));
+    text.set_billboard_mode(BillboardMode::ENABLED);
+    text.set_draw_flag(DrawFlags::DISABLE_DEPTH_TEST, true);
+    text.set_position(p + Vector3::UP * 3.9);
+    text.set_font_size(28);
+    text.set_outline_size(9);
+    text.set_draw_flag(DrawFlags::FIXED_SIZE, true);
+    text.set_pixel_size(0.0012);
+    text.set_visibility_range_end(40.0);
+    text.set_modulate(Color::from_rgb(0.9, 0.8, 1.0));
+    root.add_child(&text);
+}
+
 /// Builds the surface arches leading into each dungeon.
 pub fn build_surface_portals(
     parent: &mut Gd<Node3D>,
@@ -111,6 +154,11 @@ pub fn build_surface_portals(
             terrain::height(d.surface_x, d.surface_y),
             d.surface_y,
         );
+        // Caves and rifts have their own entrance models (see poi.rs).
+        if d.kind == "cave" || d.kind == "dimension" {
+            entrance_label(&mut root, p, &d.name);
+            continue;
+        }
         portal_arch(
             &mut root,
             lib,
@@ -154,6 +202,7 @@ impl DungeonView {
         root.set_name(&format!("Dungeon{}", d.index));
         let wall_mat = lib.material_world(wall_tex, tint, 0.45);
         let floor_mat = lib.material(floor_tex, tint.lightened(0.1), 1.0, true);
+        let dimension = d.kind == "dimension";
         let code = |x: usize, y: usize| -> u8 {
             if x >= size || y >= size {
                 6
@@ -186,6 +235,28 @@ impl DungeonView {
                         st.add_vertex(Vector3::new(vx as f32, floor_y, vy as f32));
                     }
                     let p = Vector3::new(x as f32 + 0.5, floor_y, y as f32 + 0.5);
+                    // Other dimensions: floating glowing shards above the floor.
+                    if dimension && c == 7 && (x * 13 + y * 7) % 41 == 0 {
+                        let h = 1.8 + ((x * 31 + y * 17) % 10) as f32 * 0.22;
+                        let mut shard = models::instance(
+                            &cube(Vector3::new(0.14, 0.38, 0.14)),
+                            &models::glow_material(torch, 1.3),
+                            Transform3D::new(
+                                Basis::from_euler(
+                                    godot::builtin::EulerOrder::YXZ,
+                                    Vector3::new(0.5, (x + y) as f32, 0.3),
+                                ),
+                                p + Vector3::UP * h,
+                            ),
+                        );
+                        shard.set_cast_shadows_setting(ShadowCastingSetting::OFF);
+                        root.add_child(&shard);
+                        if (x + y) % 3 == 0 {
+                            let mut l = models::light(torch, 1.6, 8.0);
+                            l.set_position(p + Vector3::UP * h);
+                            root.add_child(&l);
+                        }
+                    }
                     if c == 9 {
                         let wood = lib.material("wood", Color::WHITE, 1.0, false);
                         let iron =
@@ -242,7 +313,7 @@ impl DungeonView {
                     caps.push(at(p + Vector3::UP * 3.95));
                 }
                 // Torches on some exposed faces.
-                if (x * 7 + y * 13) % 11 == 0 && torches < 40 {
+                if (x * 7 + y * 13) % 11 == 0 && torches < if dimension { 25 } else { 40 } {
                     torches += 1;
                     let (dx, dy) = exposed[0];
                     let tp = p + Vector3::new(dx as f32 * 0.55, 1.9, dy as f32 * 0.55);
@@ -303,7 +374,11 @@ impl DungeonView {
                     &format!(
                         "{}\n{}",
                         crate::i18n::tr(&d.name),
-                        crate::i18n::tr("E · Return to the surface")
+                        crate::i18n::tr(if dimension {
+                            "E · Return to your world"
+                        } else {
+                            "E · Return to the surface"
+                        })
                     ),
                     Color::from_rgb(0.35, 0.65, 0.8),
                 );

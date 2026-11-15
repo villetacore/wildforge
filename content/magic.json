@@ -20,6 +20,8 @@
     { "id": "greater_heal", "name": "Greater Heal",    "school": "holy",   "kind": "heal",       "mana": 30, "cd": 8,   "range": 0,  "power": 60, "scale": 2.0, "color": "#5aff7a", "level": 14, "price": 500, "desc": "Restores a large amount of health." }
   ],
   "statuses": [
+    { "id": "blessed", "name": "Blessed", "color": "#fff0a0", "dur": 900, "xp": 0.15, "stats": { "regen": 1.5, "mf": 10, "def": 3 }, "desc": "A shrine's blessing watches over you." },
+    { "id": "bloodmoon", "name": "Blood Moon", "color": "#ff3030", "dur": 30, "stats": { "crit": 5 }, "desc": "The red moon stirs your blood." },
     { "id": "burn",     "name": "Burning",    "color": "#ff6a2a", "dur": 4,  "dot": 3,   "bad": true },
     { "id": "poison",   "name": "Poisoned",   "color": "#8fe03a", "dur": 6,  "dot": 2,   "bad": true },
     { "id": "bleed",    "name": "Bleeding",   "color": "#d01c2c", "dur": 5,  "dot": 2.5, "bad": true },

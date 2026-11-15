@@ -44,6 +44,11 @@ type Enemy struct {
 	ContractOwner int64
 	ContractID    int64
 	Respawns      bool // surface population that refills on death
+	Camp          int  // 1-based camp index, 0 = none
+	Event         bool // spawned by a world event
+	Flee          bool // treasure imps run from players
+	QuestOwner    int64
+	QuestKey      string
 
 	Windup   float64 // telegraphed attack in progress
 	StaggerT float64
@@ -281,11 +286,18 @@ func (g *Game) tickEnemies() {
 			continue
 		}
 		speed := e.Speed * (1 - m.slow)
+		if e.Flee {
+			g.fleeAI(e, speed)
+			continue
+		}
 		leash := leashRange
 		if e.Dungeon >= 0 {
 			leash = 12
 		}
-		if e.ContractOwner != 0 || e.Boss {
+		if e.Camp > 0 {
+			leash = 16
+		}
+		if e.ContractOwner != 0 || e.Boss || e.QuestOwner != 0 || e.Event {
 			leash = 22
 		}
 		// Taunting pets pull attention.

@@ -63,6 +63,8 @@ type World struct {
 	NPCSpots   []NPCSpot
 	Towns      []TownInfo
 	Dungeons   []*Dungeon
+	POIs       []POI
+	Waystones  []Waystone
 
 	pack *content.Pack
 	seed uint32
@@ -125,7 +127,11 @@ func Generate(seed uint32, pack *content.Pack) *World {
 	w.placeTowns()
 	w.layRoads()
 	w.buildTowns()
+	w.placeTownWaystones()
 	w.generateDungeons(seed)
+	w.placePOIs()
+	w.linkPOIEntrances(seed)
+	w.placeRoadNPCs()
 	w.scatterNodes()
 	w.settleSpots()
 	w.generateHeights(seed)
@@ -353,6 +359,9 @@ func (w *World) scatterNodes() {
 				continue
 			}
 			if _, inTown := w.TownAt(float64(x)+.5, float64(y)+.5); inTown || w.Underground(float64(x), float64(y)) || w.nearPortal(x, y) {
+				continue
+			}
+			if _, atPOI := w.POIAt(float64(x)+.5, float64(y)+.5, 8); atPOI {
 				continue
 			}
 			c := float64(n) / 2

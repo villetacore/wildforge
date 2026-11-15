@@ -95,6 +95,8 @@ type Welcome struct {
 	Towns      []world.TownInfo   `json:"towns"`
 	Dungeons   []*world.Dungeon   `json:"dungeons"`
 	NPCs       []NPC              `json:"npcs"`
+	POIs       []world.POI        `json:"pois"`
+	Waystones  []world.Waystone   `json:"waystones"`
 	Content    *content.Pack      `json:"content"`
 }
 
@@ -109,13 +111,35 @@ type DungeonPatch struct {
 	Portals []world.PortalLink `json:"portals"`
 }
 
+// Chat is a chat line. ID is the speaking player's id (0 for system lines),
+// used by clients to show a speech bubble; Whisper marks private messages.
 type Chat struct {
-	T    string `json:"t"` // "chat"
-	From string `json:"from"`
-	Text string `json:"text"`
+	T       string `json:"t"` // "chat"
+	From    string `json:"from"`
+	Text    string `json:"text"`
+	ID      int64  `json:"id,omitempty"`
+	Whisper bool   `json:"whisper,omitempty"`
 }
 
-func System(text string) Chat { return Chat{"chat", "", text} }
+func System(text string) Chat { return Chat{T: "chat", Text: text} }
+
+// QuestView is one line of the on-screen quest tracker.
+type QuestView struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Step     string `json:"step"`
+	Progress string `json:"progress,omitempty"`
+	Story    bool   `json:"story"`
+}
+
+// EventView is a world event in progress: raid, rift, goblin, bloodmoon.
+type EventView struct {
+	Kind string  `json:"kind"`
+	Name string  `json:"name"`
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
+	T    float64 `json:"t"` // seconds left
+}
 
 type Died struct {
 	T        string `json:"t"` // "died"
@@ -215,6 +239,9 @@ type You struct {
 	Stamina    float64                   `json:"stamina"`
 	MaxStamina float64                   `json:"max_stamina"`
 	Combo      int                       `json:"combo"`
+	Quests     []QuestView               `json:"quests"`
+	Waystones  []int                     `json:"waystones"`
+	Events     []EventView               `json:"events"`
 }
 
 type Player struct {

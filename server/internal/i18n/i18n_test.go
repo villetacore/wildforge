@@ -21,6 +21,13 @@ func TestRussian(t *testing.T) {
 		"Show me your wares.":           "Покажи свои товары.",
 		"Not enough mana for Fireball.": "Не хватает маны на «Огненный шар».",
 		"Unknown English stays":         "Unknown English stays",
+		"Kill 6 Wolves in Velhrad Vale": "Убейте: Волки ×6 — Велградская долина",
+		"[Story] The King's Summons":    "[Сюжет] Зов короля",
+		"• 3× Mana Potion":              "• 3× Зелье маны",
+		"Quest: Ashen Tokens — Bring the tokens to Archmage Libuse": "Задание: Пепельные жетоны — Отнесите жетоны архимагу Либуше",
+		"Waystone · Thornwick":       "Путевой камень · Торнвик",
+		"Bandit raid near Thornwick": "Набег бандитов: Торнвик",
+		"\"I'll find more.\"":        "«Найду ещё.»",
 	}
 	for en, want := range cases {
 		if got := ru.T(en); got != want {

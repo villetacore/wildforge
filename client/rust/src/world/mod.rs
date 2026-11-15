@@ -8,6 +8,7 @@ pub mod entities;
 pub mod environment;
 pub mod grade;
 pub mod models;
+mod poi;
 pub mod resources;
 pub mod rig;
 pub mod structures;
@@ -219,9 +220,33 @@ impl WorldView {
                     0.006,
                 ),
             };
+            self.lighting.realm = session
+                .dungeons
+                .iter()
+                .find(|d| {
+                    d.kind == "dimension"
+                        && p.x >= d.x as f32
+                        && p.z >= d.y as f32
+                        && p.x < (d.x + d.size) as f32
+                        && p.z < (d.y + d.size) as f32
+                })
+                .map(|d| match d.theme.as_str() {
+                    "ember" => (
+                        Color::from_rgb(0.9, 0.5, 0.35),
+                        Color::from_rgb(0.35, 0.1, 0.04),
+                    ),
+                    _ => (
+                        Color::from_rgb(0.55, 0.4, 0.85),
+                        Color::from_rgb(0.12, 0.06, 0.2),
+                    ),
+                });
+            let moon = session.you.events.iter().any(|e| e.kind == "bloodmoon");
+            let k = (delta * 0.5).min(1.0);
+            self.lighting.blood += ((moon as i32 as f32) - self.lighting.blood) * k;
             self.lighting
                 .update(delta, session.you.tod, underground, fog, ambient, density);
             self.town.update(session.you.tod, self.lighting.night);
+            self.town.animate(delta);
             self.grade.update(self.lighting.night);
             let (size, codes) = (session.size, &session.terrain);
             let blocked = |x: f32, z: f32| -> bool {

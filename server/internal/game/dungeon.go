@@ -37,8 +37,13 @@ func (g *Game) interactDungeon(p *Player) bool {
 			p.Pet.X, p.Pet.Y = p.Ch.X, p.Ch.Y
 		}
 		if d, ok := g.world.DungeonAt(link.ToX, link.ToY); ok {
-			z := g.pack.Zones[d.Zone]
-			p.system(fmt.Sprintf("You descend into %s (level %d+). The halls shift every time they reset. E opens caches; E at the glowing arch returns to the surface.", d.Name, z.Dungeon.Level))
+			def := g.pack.Dungeons[d.Index]
+			if d.Kind == "dimension" {
+				p.system(fmt.Sprintf("Reality tears and you fall into %s (level %d+). This world is hostile and strange. E at the rift returns you home.", d.Name, def.Level))
+			} else {
+				p.system(fmt.Sprintf("You descend into %s (level %d+). The halls shift every time they reset. E opens caches; E at the glowing arch returns to the surface.", d.Name, def.Level))
+			}
+			g.questVisit(p, d.Index)
 		} else {
 			p.system("Returned to the surface.")
 		}
@@ -69,7 +74,7 @@ func (g *Game) interactDungeon(p *Player) bool {
 			level := p.Ch.Level
 			boss := false
 			if d, ok := g.world.DungeonAt(cx, cy); ok {
-				level = max(level, g.pack.Zones[d.Zone].Dungeon.Level)
+				level = max(level, g.pack.Dungeons[d.Index].Level)
 				if len(d.Rooms) > d.Boss {
 					r := d.Rooms[d.Boss]
 					boss = xx >= r.X && yy >= r.Y && xx < r.X+r.W && yy < r.Y+r.H
@@ -112,20 +117,22 @@ func (g *Game) interactDungeon(p *Player) bool {
 // spawnDungeon populates a freshly generated dungeon.
 func (g *Game) spawnDungeon(i int) {
 	d := g.world.Dungeons[i]
-	z := g.pack.Zones[d.Zone]
-	fams := z.Dungeon.Families
+	def := g.pack.Dungeons[i]
+	fams := def.Families
 	for _, s := range d.Spawns {
 		x, y := float64(s[0])+.5, float64(s[1])+.5
-		level := z.Dungeon.Level + rand.IntN(3)
+		level := def.Level + rand.IntN(3)
 		var e *Enemy
 		if s[2] == 1 {
 			fam := g.pack.Family(fams[rand.IntN(len(fams))])
 			rank := g.rankIndex("boss")
-			e = g.makeEnemy(fam, g.rollElement(fam, z.Elements), rank, level+2, g.rollTraits(rank), x, y)
+			e = g.makeEnemy(fam, g.rollElement(fam, def.Elements), rank, level+2, g.rollTraits(rank), x, y)
 			e.Name = g.pack.Bestiary.BossNames[rand.IntN(len(g.pack.Bestiary.BossNames))] + ", " + e.Name
 			e.Boss = true
 		} else {
-			e = g.randomEnemy(d.Zone, fams, level, x, y)
+			fam := g.pack.Family(fams[rand.IntN(len(fams))])
+			rank := g.rollRank()
+			e = g.makeEnemy(fam, g.rollElement(fam, def.Elements), rank, level, g.rollTraits(rank), x, y)
 			if e.Rank == g.rankIndex("feeble") {
 				e = g.makeEnemy(e.Fam, e.Elem, 1, level, e.Traits, x, y)
 			}
@@ -148,6 +155,12 @@ func (g *Game) onBossKilled(p *Player, e *Enemy) {
 	g.changeRep(p, g.world.Towns[d.Zone].Faction, 400)
 	if d.Zone == 0 {
 		g.changeRep(p, "crown", 200)
+	}
+	// Everyone fighting in the dungeon shares quest credit for the boss.
+	for _, o := range g.players {
+		if d.Contains(o.Ch.X, o.Ch.Y) || o == p {
+			g.questBoss(o, e.Dungeon)
+		}
 	}
 }
 

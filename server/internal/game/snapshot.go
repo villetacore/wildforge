@@ -64,10 +64,14 @@ func (g *Game) broadcastState() {
 				Kills: c.Kills, Online: len(g.players),
 				Statuses: g.statusViews(c.Statuses), Spells: g.spellBar(p), Zone: zone, Target: p.Target,
 				Marks: g.contractMarks(p), Title: c.Title, TOD: math.Round(tod*1000) / 1000,
-				Combo: p.A.Combo,
+				Combo: p.A.Combo, Quests: g.questViews(p), Waystones: p.Ch.Waystones, Events: g.eventViews(),
 			},
 		}
 		m.You.Stamina, m.You.MaxStamina, _ = g.actionView(p)
+		m.You.Marks = append(append(m.You.Marks, g.questMarks(p)...), g.eventMarks()...)
+		if m.You.Waystones == nil {
+			m.You.Waystones = []int{}
+		}
 		if sig, _ := json.Marshal([]any{c.Inventory, c.Equip}); string(sig) != p.invSig {
 			p.invSig = string(sig)
 			inv := c.Inventory

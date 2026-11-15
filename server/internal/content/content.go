@@ -405,11 +405,110 @@ type Town struct {
 	Radius  float64 `json:"radius"`
 }
 
+// DungeonDef describes one instanced area: a zone's main dungeon, an extra
+// cave or mine reached from a point of interest, or another dimension.
 type DungeonDef struct {
-	Name     string   `json:"name"`
-	Theme    string   `json:"theme"`
+	ID       string             `json:"id"`
+	Zone     string             `json:"zone,omitempty"` // extras and dimensions: owning zone id
+	POI      string             `json:"poi,omitempty"`  // point-of-interest kind holding the entrance
+	Name     string             `json:"name"`
+	Theme    string             `json:"theme"`
+	Families []string           `json:"families"`
+	Level    int                `json:"level"`
+	Elements map[string]float64 `json:"elements,omitempty"`
+
+	Kind    string `json:"-"` // dungeon, cave, dimension
+	ZoneIdx int    `json:"-"`
+}
+
+// ---- points of interest
+
+type POICamp struct {
 	Families []string `json:"families"`
-	Level    int      `json:"level"`
+	Count    int      `json:"count"`
+	Elite    bool     `json:"elite"`
+}
+
+// POIQuest is a side-quest template offered by a point of interest's NPC.
+type POIQuest struct {
+	Title    string   `json:"title"`
+	Text     string   `json:"text"`
+	Kind     string   `json:"kind"` // kill, collect
+	Item     string   `json:"item"`
+	Families []string `json:"families"`
+	Chance   float64  `json:"chance"`
+	Count    int      `json:"count"`
+	Gold     int      `json:"gold"`
+	XP       int      `json:"xp"`
+}
+
+type POIKind struct {
+	ID       string    `json:"id"`
+	Names    []string  `json:"names"`
+	Biomes   []string  `json:"biomes"`
+	Weight   float64   `json:"weight"`
+	NPCs     []string  `json:"npcs"`
+	Always   []string  `json:"always"` // zone ids that always get one
+	Waystone bool      `json:"waystone"`
+	Chest    bool      `json:"chest"`
+	Camp     *POICamp  `json:"camp"`
+	Quest    *POIQuest `json:"quest"`
+}
+
+type POIs struct {
+	PerZone int       `json:"per_zone"`
+	Kinds   []POIKind `json:"kinds"`
+}
+
+// ---- quests
+
+type QuestStep struct {
+	Kind     string   `json:"kind"` // talk, kill, collect, slay, boss, visit
+	Text     string   `json:"text"`
+	Role     string   `json:"role,omitempty"`
+	Zone     string   `json:"zone,omitempty"`
+	Item     string   `json:"item,omitempty"`
+	Count    int      `json:"count,omitempty"`
+	Families []string `json:"families,omitempty"`
+	Chance   float64  `json:"chance,omitempty"`
+	Name     string   `json:"name,omitempty"`
+	Family   string   `json:"family,omitempty"`
+	Rank     string   `json:"rank,omitempty"`
+	POI      string   `json:"poi,omitempty"`
+	Dungeon  string   `json:"dungeon,omitempty"`
+
+	Site int `json:"-"` // side quests: 1-based point of interest the NPC must belong to
+}
+
+type QuestReward struct {
+	Gold  int            `json:"gold"`
+	XP    int            `json:"xp"`
+	Items map[string]int `json:"items,omitempty"`
+	Rep   map[string]int `json:"rep,omitempty"`
+	Title string         `json:"title,omitempty"`
+	Gear  int            `json:"gear,omitempty"` // minimum rarity of a reward item, 0 = none
+}
+
+type QuestGiver struct {
+	Role string `json:"role"`
+	Zone string `json:"zone"`
+	Site int    `json:"-"`
+}
+
+type QuestDef struct {
+	ID       string      `json:"id"`
+	Title    string      `json:"title"`
+	Requires string      `json:"requires,omitempty"`
+	Giver    QuestGiver  `json:"giver"`
+	Level    int         `json:"level"`
+	Text     string      `json:"text"`
+	Steps    []QuestStep `json:"steps"`
+	Reward   QuestReward `json:"reward"`
+	Story    bool        `json:"-"`
+}
+
+type Quests struct {
+	Story []QuestDef `json:"story"`
 }
 
 type Zone struct {
@@ -450,20 +549,23 @@ type NPCs struct {
 // (items, resources, recipes, spells, zones, factions) is also sent to
 // clients on login.
 type Pack struct {
-	Items     []Item     `json:"items"`
-	Resources []Resource `json:"resources"`
-	Recipes   []Recipe   `json:"recipes"`
-	Spells    []Spell    `json:"spells"`
-	Zones     []Zone     `json:"zones"`
-	Factions  []Faction  `json:"factions"`
-	World     World      `json:"-"`
-	Bestiary  Bestiary   `json:"-"`
-	Gear      GearTables `json:"-"`
-	Magic     Magic      `json:"-"`
-	Perks     Perks      `json:"-"`
-	FactionsT Factions   `json:"-"`
-	Pets      Pets       `json:"-"`
-	NPCs      NPCs       `json:"-"`
+	Items     []Item       `json:"items"`
+	Resources []Resource   `json:"resources"`
+	Recipes   []Recipe     `json:"recipes"`
+	Spells    []Spell      `json:"spells"`
+	Zones     []Zone       `json:"zones"`
+	Factions  []Faction    `json:"factions"`
+	World     World        `json:"-"`
+	Bestiary  Bestiary     `json:"-"`
+	Gear      GearTables   `json:"-"`
+	Magic     Magic        `json:"-"`
+	Perks     Perks        `json:"-"`
+	FactionsT Factions     `json:"-"`
+	Pets      Pets         `json:"-"`
+	NPCs      NPCs         `json:"-"`
+	Dungeons  []DungeonDef `json:"-"` // zone dungeons (index = zone), then extras, then dimensions
+	POIs      POIs         `json:"-"`
+	Quests    Quests       `json:"-"`
 
 	items     map[string]*Item
 	recipes   map[string]*Recipe
@@ -482,6 +584,9 @@ type Pack struct {
 	abilities map[string]*PetAbility
 	roles     map[string]*Role
 	zones     map[string]int
+	poiKinds  map[string]*POIKind
+	quests    map[string]*QuestDef
+	dungeonIx map[string]int
 }
 
 func readJSON(dir, name string, v any) error {
@@ -507,13 +612,16 @@ func index[T any](list []T, id func(*T) string) map[string]*T {
 func Load(dir string) (*Pack, error) {
 	p := &Pack{}
 	var zones struct {
-		Zones []Zone `json:"zones"`
+		Zones      []Zone       `json:"zones"`
+		Extra      []DungeonDef `json:"extra_dungeons"`
+		Dimensions []DungeonDef `json:"dimensions"`
 	}
 	for name, v := range map[string]any{
 		"items.json": &p.Items, "resources.json": &p.Resources, "recipes.json": &p.Recipes,
 		"world.json": &p.World, "bestiary.json": &p.Bestiary, "gear.json": &p.Gear,
 		"magic.json": &p.Magic, "perks.json": &p.Perks, "factions.json": &p.FactionsT,
 		"pets.json": &p.Pets, "zones.json": &zones, "npcs.json": &p.NPCs,
+		"pois.json": &p.POIs, "quests.json": &p.Quests,
 	} {
 		if err := readJSON(dir, name, v); err != nil {
 			return nil, err
@@ -547,6 +655,38 @@ func Load(dir string) (*Pack, error) {
 	for i, z := range p.Zones {
 		p.zones[z.ID] = i
 	}
+	p.Dungeons = nil
+	for i, z := range p.Zones {
+		d := z.Dungeon
+		d.ID, d.Kind, d.ZoneIdx, d.Zone = z.ID, "dungeon", i, z.ID
+		p.Dungeons = append(p.Dungeons, d)
+	}
+	for kind, list := range [][]DungeonDef{zones.Extra, zones.Dimensions} {
+		for _, d := range list {
+			zi, ok := p.zones[d.Zone]
+			if !ok {
+				return nil, fmt.Errorf("dungeon %s: unknown zone %q", d.ID, d.Zone)
+			}
+			d.Kind, d.ZoneIdx = []string{"cave", "dimension"}[kind], zi
+			p.Dungeons = append(p.Dungeons, d)
+		}
+	}
+	p.dungeonIx = map[string]int{}
+	for i := range p.Dungeons {
+		d := &p.Dungeons[i]
+		if d.Elements == nil {
+			d.Elements = p.Zones[d.ZoneIdx].Elements
+		}
+		if _, dup := p.dungeonIx[d.ID]; dup {
+			return nil, fmt.Errorf("duplicate dungeon id %q", d.ID)
+		}
+		p.dungeonIx[d.ID] = i
+	}
+	p.poiKinds = index(p.POIs.Kinds, func(v *POIKind) string { return v.ID })
+	for i := range p.Quests.Story {
+		p.Quests.Story[i].Story = true
+	}
+	p.quests = index(p.Quests.Story, func(v *QuestDef) string { return v.ID })
 	if len(p.Resources) > 250 {
 		return nil, fmt.Errorf("too many resource kinds (max 250)")
 	}
@@ -652,6 +792,101 @@ func (p *Pack) validate() error {
 			}
 		}
 	}
+	for _, d := range p.Dungeons {
+		for _, f := range d.Families {
+			if p.families[f] == nil {
+				return fmt.Errorf("dungeon %s: unknown family %q", d.ID, f)
+			}
+		}
+		if d.POI != "" && p.poiKinds[d.POI] == nil {
+			return fmt.Errorf("dungeon %s: unknown poi kind %q", d.ID, d.POI)
+		}
+	}
+	for _, k := range p.POIs.Kinds {
+		for _, r := range k.NPCs {
+			if p.roles[r] == nil {
+				return fmt.Errorf("poi %s: unknown role %q", k.ID, r)
+			}
+		}
+		for _, z := range k.Always {
+			if _, ok := p.zones[z]; !ok {
+				return fmt.Errorf("poi %s: unknown zone %q", k.ID, z)
+			}
+		}
+		var fams []string
+		if k.Camp != nil {
+			fams = append(fams, k.Camp.Families...)
+		}
+		if q := k.Quest; q != nil {
+			fams = append(fams, q.Families...)
+			if q.Item != "" {
+				if err := need("poi "+k.ID, q.Item); err != nil {
+					return err
+				}
+			}
+			if len(k.NPCs) == 0 || len(q.Families) == 0 || q.Count <= 0 {
+				return fmt.Errorf("poi %s: a quest needs an npc, families and a count", k.ID)
+			}
+		}
+		for _, f := range fams {
+			if p.families[f] == nil {
+				return fmt.Errorf("poi %s: unknown family %q", k.ID, f)
+			}
+		}
+	}
+	for _, q := range p.Quests.Story {
+		where := "quest " + q.ID
+		if q.Requires != "" && p.quests[q.Requires] == nil {
+			return fmt.Errorf("%s: unknown requirement %q", where, q.Requires)
+		}
+		steps := append([]QuestStep{{Kind: "talk", Role: q.Giver.Role, Zone: q.Giver.Zone}}, q.Steps...)
+		if len(q.Steps) == 0 {
+			return fmt.Errorf("%s: no steps", where)
+		}
+		for _, st := range steps {
+			if st.Zone != "" {
+				if _, ok := p.zones[st.Zone]; !ok {
+					return fmt.Errorf("%s: unknown zone %q", where, st.Zone)
+				}
+			}
+			if st.Role != "" && p.roles[st.Role] == nil {
+				return fmt.Errorf("%s: unknown role %q", where, st.Role)
+			}
+			if st.Item != "" {
+				if err := need(where, st.Item); err != nil {
+					return err
+				}
+			}
+			for _, f := range append(append([]string{}, st.Families...), st.Family) {
+				if f != "" && p.families[f] == nil {
+					return fmt.Errorf("%s: unknown family %q", where, f)
+				}
+			}
+			if st.Dungeon != "" {
+				if _, ok := p.dungeonIx[st.Dungeon]; !ok {
+					return fmt.Errorf("%s: unknown dungeon %q", where, st.Dungeon)
+				}
+			}
+			if st.POI != "" && p.poiKinds[st.POI] == nil {
+				return fmt.Errorf("%s: unknown poi kind %q", where, st.POI)
+			}
+			switch st.Kind {
+			case "talk", "kill", "collect", "slay", "boss", "visit":
+			default:
+				return fmt.Errorf("%s: unknown step kind %q", where, st.Kind)
+			}
+		}
+		for id := range q.Reward.Items {
+			if err := need(where, id); err != nil {
+				return err
+			}
+		}
+		for f := range q.Reward.Rep {
+			if p.factions[f] == nil {
+				return fmt.Errorf("%s: unknown faction %q", where, f)
+			}
+		}
+	}
 	for _, s := range p.World.StartInventory {
 		if err := need("world start_inventory", s.Item); err != nil {
 			return err
@@ -680,6 +915,12 @@ func (p *Pack) PetDef(id string) *PetDef        { return p.pets[id] }
 func (p *Pack) Ability(id string) *PetAbility   { return p.abilities[id] }
 func (p *Pack) Role(id string) *Role            { return p.roles[id] }
 func (p *Pack) ZoneIndex(id string) (int, bool) { i, ok := p.zones[id]; return i, ok }
+func (p *Pack) POIKind(id string) *POIKind      { return p.poiKinds[id] }
+func (p *Pack) Quest(id string) *QuestDef       { return p.quests[id] }
+func (p *Pack) DungeonIndex(id string) (int, bool) {
+	i, ok := p.dungeonIx[id]
+	return i, ok
+}
 
 // Resource returns the resource for a node kind (1-based, 0 means none).
 func (p *Pack) Resource(kind uint8) *Resource {

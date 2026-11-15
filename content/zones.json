@@ -36,5 +36,17 @@
       "families": ["spider", "bandit", "golem", "skeleton", "drake", "imp"],
       "elements": { "none": 5, "fire": 3, "stone": 3, "storm": 2 },
       "dungeon": { "name": "Tomb of the Sun Kings", "theme": "tomb", "families": ["skeleton", "spider", "golem", "ghoul"], "level": 14 } }
+  ],
+  "extra_dungeons": [
+    { "id": "silver_mine", "zone": "vale", "poi": "mine", "name": "The Old Silver Mine", "theme": "mine", "families": ["spider", "bat", "golem", "bandit"], "level": 6 },
+    { "id": "wolf_den", "zone": "weald", "poi": "cave", "name": "Wolfmother's Den", "theme": "cave", "families": ["wolf", "bear", "spider", "bat"], "level": 9 },
+    { "id": "glacier_caves", "zone": "peaks", "poi": "cave", "name": "Glacier Rift Caverns", "theme": "ice", "families": ["wisp", "golem", "ogre", "wolf"], "level": 15 },
+    { "id": "cinder_mines", "zone": "ash", "poi": "mine", "name": "The Cinder Mines", "theme": "forge", "families": ["imp", "golem", "drake", "cultist"], "level": 20 }
+  ],
+  "dimensions": [
+    { "id": "shadow", "zone": "mire", "poi": "rift", "name": "The Shadow Realm", "theme": "shadow", "families": ["wisp", "ghoul", "bat", "skeleton", "cultist"], "level": 17,
+      "elements": { "shadow": 10, "blood": 2 } },
+    { "id": "ember", "zone": "ash", "poi": "rift", "name": "The Ember Plane", "theme": "ember", "families": ["imp", "drake", "golem", "cultist"], "level": 23,
+      "elements": { "fire": 10, "storm": 1 } }
   ]
 }

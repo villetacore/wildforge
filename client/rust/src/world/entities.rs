@@ -77,6 +77,11 @@ fn npc_rig(role: &str) -> Option<(&'static str, &'static str, &'static str)> {
         "healer" => Some(("Mage", "wand", "")),
         "exotic" | "merchant" => Some(("Rogue_Hooded", "dagger", "")),
         "courtesan" => Some(("Rogue", "", "")),
+        "warden" => Some(("Knight", "sword", "shield")),
+        "hunter" => Some(("Rogue_Hooded", "dagger", "")),
+        "witch" | "hermit" | "riftwarden" => Some(("Mage", "staff", "")),
+        "nomad" | "peddler" => Some(("Rogue_Hooded", "dagger", "")),
+        "miner" | "farmer" => Some(("Barbarian", "axe", "")),
         _ => None,
     }
 }
@@ -117,6 +122,7 @@ struct Actor {
     anim_t: f32,
     seq: i64,
     face: Option<f32>,
+    bubble: Option<(Gd<Label3D>, f32)>,
 }
 
 impl Actor {
@@ -157,6 +163,15 @@ impl Actor {
     }
 
     fn update(&mut self, delta: f32) {
+        if let Some((b, t)) = &mut self.bubble {
+            *t -= delta;
+            if *t <= 0.0 {
+                b.queue_free();
+                self.bubble = None;
+            } else if *t < 0.6 {
+                b.set_modulate(Color::from_rgba(1.0, 1.0, 1.0, *t / 0.6));
+            }
+        }
         let delta = if self.frozen { delta * 0.05 } else { delta };
         self.t += delta;
         let a = 1.0 - (-delta * 14.0).exp();
@@ -513,6 +528,7 @@ impl Entities {
             anim_t: 0.0,
             seq: -1,
             face: None,
+            bubble: None,
         }
     }
 
@@ -679,16 +695,26 @@ impl Entities {
         for n in list {
             let model = if n.role == "board" {
                 notice_board(lib)
+            } else if n.outfit == "object" {
+                ActorModel::empty(2.2)
             } else {
                 npc_rig(&n.role)
                     .and_then(|(file, w, o)| super::rig::character(lib, file, w, o, None))
                     .unwrap_or_else(|| models::humanoid(lib, &outfit_style(n)))
             };
-            let label = format!(
-                "{}\n<{}>",
-                crate::i18n::tr(&n.name),
-                crate::i18n::tr(&n.title)
-            );
+            let label = if n.outfit == "object" {
+                format!(
+                    "{}\n<{}>",
+                    crate::i18n::tr(&n.title),
+                    crate::i18n::tr(&n.name)
+                )
+            } else {
+                format!(
+                    "{}\n<{}>",
+                    crate::i18n::tr(&n.name),
+                    crate::i18n::tr(&n.title)
+                )
+            };
             let mut a = self.spawn_actor(
                 model,
                 1.0,
@@ -840,6 +866,48 @@ impl Entities {
             consider(a, Pick::Player(*id));
         }
         best.map(|b| b.1)
+    }
+
+    /// Shows a speech bubble over a player for a few seconds.
+    pub fn say(&mut self, id: i64, text: &str) {
+        let Some(a) = self.players.get_mut(&id) else {
+            return;
+        };
+        if let Some((mut b, _)) = a.bubble.take() {
+            b.queue_free();
+        }
+        // Wrap long lines so the bubble stays narrow.
+        let mut wrapped = String::new();
+        let mut line = 0;
+        for word in text.split_whitespace() {
+            if line > 0 && line + word.chars().count() > 28 {
+                wrapped.push('\n');
+                line = 0;
+            } else if line > 0 {
+                wrapped.push(' ');
+                line += 1;
+            }
+            wrapped.push_str(word);
+            line += word.chars().count();
+        }
+        let mut b = Label3D::new_alloc();
+        b.set_text(&wrapped);
+        b.set_billboard_mode(BillboardMode::ENABLED);
+        b.set_draw_flag(DrawFlags::DISABLE_DEPTH_TEST, true);
+        b.set_draw_flag(DrawFlags::FIXED_SIZE, true);
+        b.set_pixel_size(0.0011);
+        b.set_font_size(26);
+        b.set_outline_size(10);
+        b.set_outline_modulate(Color::from_rgba(0.05, 0.04, 0.03, 0.9));
+        b.set_modulate(Color::from_rgb(1.0, 0.97, 0.88));
+        b.set_render_priority(3);
+        b.set_vertical_alignment(godot::global::VerticalAlignment::BOTTOM);
+        let h = a.model.height * a.scale + a.model.float;
+        b.set_position(Vector3::new(0.0, h + 0.85, 0.0) / a.scale);
+        b.set_scale(Vector3::splat(1.0 / a.scale));
+        b.set_visibility_range_end(40.0);
+        a.model.root.add_child(&b);
+        a.bubble = Some((b, 4.0 + text.len() as f32 * 0.05));
     }
 
     pub fn update(&mut self, delta: f32) {

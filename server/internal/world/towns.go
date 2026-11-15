@@ -30,7 +30,8 @@ type NPCSpot struct {
 	Y    float64 `json:"y"`
 	Town int     `json:"town"`
 	Name string  `json:"name,omitempty"` // fixed name (e.g. a named courtesan)
-	Tier int     `json:"tier,omitempty"` // role-specific variant
+	Tier int     `json:"tier,omitempty"` // role-specific variant (waystone: its index)
+	Site int     `json:"site,omitempty"` // 1-based point of interest, 0 = town or road
 }
 
 var pastel = []string{"#efe3c8", "#e8c9a0", "#f0d8d0", "#d8e0c8", "#f2ecd8", "#e8d0a8", "#d8c8b8", "#f0e0b0", "#c8d8e0", "#e0c0b0"}

@@ -17,6 +17,7 @@ type NPC struct {
 	Faction string
 	Town    int
 	Tier    int
+	Site    int // 1-based point of interest, 0 = town or road
 	X, Y    float64
 	Yaw     float64
 	Look    protocol.Look
@@ -47,8 +48,18 @@ func (g *Game) spawnNPCs() {
 			look.Female, look.Beard = true, 0
 		}
 		t := g.world.Towns[s.Town]
-		n := &NPC{ID: g.newID(), Role: role, Name: name, Faction: faction, Town: s.Town, Tier: s.Tier, X: s.X, Y: s.Y, Look: look,
+		n := &NPC{ID: g.newID(), Role: role, Name: name, Faction: faction, Town: s.Town, Tier: s.Tier, Site: s.Site, X: s.X, Y: s.Y, Look: look,
 			Yaw: math.Atan2(t.X-s.X, t.Y-s.Y)}
+		if s.Site > 0 {
+			poi := g.world.POIs[s.Site-1]
+			n.Yaw = math.Atan2(poi.X-s.X, poi.Y-s.Y)
+			if math.Hypot(poi.X-s.X, poi.Y-s.Y) < 0.5 {
+				n.Yaw = 0
+			}
+		}
+		if role.Outfit == "object" {
+			n.Yaw = 0
+		}
 		g.npcs[n.ID] = n
 	}
 }
@@ -135,6 +146,9 @@ func (g *Game) price(p *Player, npc *NPC, base int, selling bool) int {
 }
 
 func (g *Game) talkTo(p *Player, n *NPC) {
+	if n.Role.Outfit != "object" && g.questInteract(p, n) {
+		return
+	}
 	if rr := g.repRank(p, n.Faction); rr.Price == 0 && n.Role.ID != "board" {
 		g.show(p, newDialog(n, "", n.Name, fmt.Sprintf("%s glares at you. \"The %s doesn't deal with your kind. Get lost.\"", n.Name, g.factionName(n.Faction))).bye())
 		return
@@ -182,6 +196,12 @@ func (g *Game) npcMenu(p *Player, n *NPC, opt string) {
 		g.shop(p, n, opt)
 	case opt == "sell" || strings.HasPrefix(opt, "sell:"):
 		g.sellMenu(p, n, opt)
+	case strings.HasPrefix(opt, "quest:"):
+		g.questOption(p, n, opt)
+	case n.Role.ID == "waystone":
+		g.waystone(p, n, opt)
+	case n.Role.ID == "shrine":
+		g.shrine(p, n, opt)
 	case opt == "rumor":
 		r := g.pack.NPCs.Rumors
 		g.show(p, newDialog(n, "", n.Name, "\""+r[int(g.clock)%len(r)]+"\"").opt("", "Tell me more.").bye())
@@ -259,6 +279,14 @@ func (g *Game) greet(p *Player, n *NPC) {
 		return
 	case "guard":
 		d.Text = r.Greeting + "\n\n" + g.repLine(p, n.Faction)
+	case "waystone":
+		g.waystone(p, n, "")
+		return
+	case "shrine":
+		g.shrine(p, n, "")
+		return
+	case "farmer", "hunter", "hermit", "nomad", "miner", "pilgrim", "peddler", "warden", "witch", "riftwarden":
+		d.opt("rumor", "Heard anything interesting?")
 	}
 	g.show(p, d.bye())
 }

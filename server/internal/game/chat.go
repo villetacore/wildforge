@@ -36,17 +36,38 @@ func (g *Game) chat(p *Player, text string) {
 			c.Level, c.XP, XPForNext(c.Level), int(p.S.Atk), int(p.S.Def), int(p.S.SP), c.Gold, c.Kills, c.Bosses))
 		return
 	case "/help":
-		p.system("WASD move (camera-relative), right-drag rotate camera, wheel zoom, left-click target/talk, Space attack, R F G T Z X spells, E interact, Y tame, Q potion, 1-9 items, C craft, K character, B spells, H pets, J reputation, L contracts, I inventory, M map, Enter chat. Commands: /who /stats /help /stuck")
+		p.system("WASD move (camera-relative), right-drag rotate camera, wheel zoom, left-click target/talk, Space attack, R F G T Z X spells, E interact, Y tame, Q potion, 1-9 items, C craft, K character, B spells, H pets, J reputation, L contracts, I inventory, M map, Enter chat. Commands: /who /stats /help /stuck /w <player> <message>")
 		return
 	case "/stuck":
 		p.Ch.X, p.Ch.Y = g.world.SpawnX, g.world.SpawnY
 		p.system("You were returned to Velhrad.")
 		return
 	}
+	if cmd, rest, _ := strings.Cut(text, " "); cmd == "/w" || cmd == "/whisper" || cmd == "/tell" {
+		name, msg, _ := strings.Cut(strings.TrimSpace(rest), " ")
+		msg = strings.TrimSpace(msg)
+		for _, o := range g.players {
+			if strings.EqualFold(o.Name, name) && msg != "" {
+				w := protocol.Chat{T: "chat", From: p.Name, Text: msg, Whisper: true}
+				o.send(w)
+				if o != p {
+					w.From = "→ " + o.Name
+					p.send(w)
+				}
+				return
+			}
+		}
+		p.system("Usage: /w <player> <message>. Nobody by that name is online.")
+		return
+	}
 	if strings.HasPrefix(text, "/") && g.devCommand(p, text) {
 		return
 	}
-	g.broadcast(protocol.Chat{T: "chat", From: p.Name, Text: text})
+	if strings.HasPrefix(text, "/") {
+		p.system("Unknown command. Try /help.")
+		return
+	}
+	g.broadcast(protocol.Chat{T: "chat", From: p.Name, Text: text, ID: p.ID})
 }
 
 // devCommand handles cheats for testing, enabled with WILDFORGE_DEV=1:
@@ -101,10 +122,43 @@ func (g *Game) devCommand(p *Player, text string) bool {
 		}
 	case "/npc":
 		for _, n := range g.npcs {
-			if len(f) > 1 && n.Role.ID == f[1] && n.Town == 0 {
+			if len(f) > 1 && n.Role.ID == f[1] && n.Town == 0 && n.Site == 0 {
 				c.X, c.Y = n.X, n.Y+1.2
 				break
 			}
+		}
+	case "/quest":
+		// /quest <id>: accept a quest directly; /quest next: finish the current step of the first quest.
+		if len(f) > 1 && f[1] == "next" && len(c.Quests) > 0 {
+			c.Quests[0].Step++
+			g.questAdvance(p, 0)
+		} else if len(f) > 1 && g.questDef(f[1]) != nil && g.questIndex(c, f[1]) < 0 {
+			c.Quests = append(c.Quests, QuestState{ID: f[1]})
+			g.questAdvance(p, len(c.Quests)-1)
+		}
+	case "/event":
+		kind := ""
+		if len(f) > 1 {
+			kind = f[1]
+		}
+		if g.event != nil {
+			g.endEvent(true)
+		}
+		g.startEvent(kind)
+	case "/poi":
+		best := -1.0
+		for _, poi := range g.world.POIs {
+			if len(f) > 1 && poi.Kind == f[1] {
+				if d := dist(c.X, c.Y, poi.X, poi.Y); best < 0 || d < best {
+					best = d
+					c.X, c.Y = poi.X+0.5, poi.Y+5
+				}
+			}
+		}
+	case "/discover":
+		c.Waystones = c.Waystones[:0]
+		for i := range g.world.Waystones {
+			c.Waystones = append(c.Waystones, i)
 		}
 	case "/god":
 		p.God = !p.God

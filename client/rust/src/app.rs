@@ -435,6 +435,11 @@ impl WildforgeGame {
                     g.hud.toggle_inventory();
                 }
             }
+            "map" => {
+                if let Some(g) = &mut self.game {
+                    g.hud.toggle_map();
+                }
+            }
             "pause" => {
                 if let Some(g) = &mut self.game {
                     g.pause.toggle();
@@ -622,7 +627,17 @@ impl WildforgeGame {
                     g.dialog.hide();
                 }
             }
-            ServerMsg::Chat { from, text } => {
+            ServerMsg::Chat {
+                from,
+                text,
+                id,
+                whisper,
+            } => {
+                if let Some(g) = &mut self.game {
+                    if id != 0 {
+                        g.world.entities.say(id, &text);
+                    }
+                }
                 let me = self
                     .game
                     .as_ref()
@@ -630,6 +645,13 @@ impl WildforgeGame {
                     .unwrap_or_default();
                 let line = if from.is_empty() {
                     format!("[color=#f2d16b]{}[/color]", escape(&text))
+                } else if whisper {
+                    format!(
+                        "[color=#d89aff]{} {}:[/color] [color=#ead0ff]{}[/color]",
+                        crate::i18n::tr("[whisper]"),
+                        escape(&from),
+                        escape(&text)
+                    )
                 } else {
                     let color = if from == me { "#ffd27a" } else { "#8fc8ff" };
                     format!(

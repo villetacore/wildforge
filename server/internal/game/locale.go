@@ -72,6 +72,18 @@ func localize(tr *i18n.Table, v any) any {
 			mk[i] = s
 		}
 		y.Marks = mk
+		qs := make([]protocol.QuestView, len(y.Quests))
+		for i, q := range y.Quests {
+			q.Title, q.Step = tr.T(q.Title), tr.T(q.Step)
+			qs[i] = q
+		}
+		y.Quests = qs
+		ev := make([]protocol.EventView, len(y.Events))
+		for i, e := range y.Events {
+			e.Name = tr.T(e.Name)
+			ev[i] = e
+		}
+		y.Events = ev
 		if y.Inventory != nil {
 			inv := make([]content.Stack, len(*y.Inventory))
 			for i := range *y.Inventory {
