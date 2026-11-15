@@ -278,19 +278,25 @@ func (g *Game) startEvent(kind string) bool {
 	return true
 }
 
+// roadNear picks a random road tile in the ring between rMin and rMax.
 func (g *Game) roadNear(x, y, rMin, rMax float64) (float64, float64, bool) {
-	for range 400 {
-		a := rand.Float64() * 2 * math.Pi
-		r := randRange(rMin, rMax)
-		tx, ty := x+math.Cos(a)*r, y+math.Sin(a)*r
-		if !g.world.InBounds(int(tx), int(ty)) {
-			continue
-		}
-		if g.world.Terrain[g.world.Index(int(tx), int(ty))] == world.Road && g.world.Free(tx, ty) {
-			return math.Floor(tx) + .5, math.Floor(ty) + .5, true
+	var cands [][2]float64
+	for ty := int(y - rMax); ty <= int(y+rMax); ty++ {
+		for tx := int(x - rMax); tx <= int(x+rMax); tx++ {
+			cx, cy := float64(tx)+.5, float64(ty)+.5
+			if d := dist(x, y, cx, cy); d < rMin || d > rMax || !g.world.InBounds(tx, ty) {
+				continue
+			}
+			if g.world.Terrain[g.world.Index(tx, ty)] == world.Road && g.world.Free(cx, cy) {
+				cands = append(cands, [2]float64{cx, cy})
+			}
 		}
 	}
-	return 0, 0, false
+	if len(cands) == 0 {
+		return 0, 0, false
+	}
+	c := cands[rand.IntN(len(cands))]
+	return c[0], c[1], true
 }
 
 func (g *Game) endEvent(success bool) {

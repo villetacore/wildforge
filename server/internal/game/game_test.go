@@ -445,7 +445,7 @@ func TestPetsTameSummonAndFight(t *testing.T) {
 	var wolf *Enemy
 	var id int64
 	for eid, e := range g.enemies {
-		if e.Fam.ID == "wolf" && e.Dungeon < 0 {
+		if e.Fam.ID == "wolf" && e.Dungeon < 0 && e.Respawns && g.world.Free(e.X+1, e.Y) && g.world.ClearLine(e.X+1, e.Y, e.X, e.Y) {
 			wolf, id = e, eid
 			break
 		}
