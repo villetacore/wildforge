@@ -115,7 +115,11 @@ pub fn build_surface_portals(
             &mut root,
             lib,
             p,
-            &format!("{}\nE · Enter", d.name),
+            &format!(
+                "{}\n{}",
+                crate::i18n::tr(&d.name),
+                crate::i18n::tr("E · Enter")
+            ),
             Color::from_rgb(0.4, 0.75, 1.0),
         );
     }
@@ -296,7 +300,11 @@ impl DungeonView {
                     &mut root,
                     lib,
                     Vector3::new(link.x, floor_y, link.y),
-                    &format!("{}\nE · Return to the surface", d.name),
+                    &format!(
+                        "{}\n{}",
+                        crate::i18n::tr(&d.name),
+                        crate::i18n::tr("E · Return to the surface")
+                    ),
                     Color::from_rgb(0.35, 0.65, 0.8),
                 );
             }

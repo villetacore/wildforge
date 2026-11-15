@@ -6,7 +6,9 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+use godot::classes::display_server::WindowMode;
 use godot::classes::input::MouseMode;
+use godot::classes::DisplayServer;
 use godot::classes::{
     INode3D, Input, InputEvent, InputEventMouseButton, InputEventMouseMotion, Node3D,
 };
@@ -18,10 +20,12 @@ use crate::content::{parse_color, ContentLibrary};
 use crate::input::{Command, InputState};
 use crate::net::{Connection, NetEvent, ServerMsg};
 use crate::session::Session;
+use crate::settings::Settings;
 use crate::ui::crafting::CraftingPanel;
 use crate::ui::dialog::DialogPanel;
 use crate::ui::hud::Hud;
 use crate::ui::login::LoginUi;
+use crate::ui::pause::PauseMenu;
 use crate::ui::{escape, UiEvent, UiQueue};
 use crate::world::entities::{Pick, RANK_COLORS};
 use crate::world::WorldView;
@@ -32,6 +36,7 @@ struct InGame {
     hud: Hud,
     crafting: CraftingPanel,
     dialog: DialogPanel,
+    pause: PauseMenu,
     enemies: Vec<crate::net::protocol::EnemyState>,
 }
 
@@ -52,6 +57,7 @@ pub struct WildforgeGame {
     press_pos: Vector2,
     sent_dir: Vector2,
     script: Option<Script>,
+    settings: Settings,
 }
 
 /// Dev/docs helper: WILDFORGE_SCRIPT=<file> runs simple commands once in game
@@ -76,6 +82,7 @@ impl INode3D for WildforgeGame {
             login: None,
             game: None,
             input: InputState::default(),
+            settings: Settings::default(),
             dragging: false,
             drag_moved: 0.0,
             press_pos: Vector2::ZERO,
@@ -93,6 +100,9 @@ impl INode3D for WildforgeGame {
 
     fn ready(&mut self) {
         self.lib = Some(ContentLibrary::new());
+        self.settings = Settings::load();
+        crate::i18n::set_language(&self.settings.lang);
+        self.apply_display();
         self.show_login();
 
         // Dev helper: WILDFORGE_AUTOLOGIN="user:password[@ws://host:port/ws]"
@@ -118,6 +128,9 @@ impl INode3D for WildforgeGame {
         self.handle_input(delta);
         self.update_mouse_mode();
         self.run_script(delta);
+        if let Some(login) = &mut self.login {
+            login.update(delta);
+        }
         if let (Some(g), Some(lib)) = (&mut self.game, &self.lib) {
             g.world.update(delta, &g.session);
             g.hud.update(&g.session, lib, g.world.camera.yaw);
@@ -128,6 +141,8 @@ impl INode3D for WildforgeGame {
     fn exit_tree(&mut self) {
         // Cached meshes must be released while the engine is still alive.
         crate::world::models::clear_cache();
+        crate::ui::theme::clear();
+        crate::ui::icons::clear();
     }
 
     fn unhandled_input(&mut self, event: Gd<InputEvent>) {
@@ -191,10 +206,8 @@ impl WildforgeGame {
         }
         Input::singleton().set_mouse_mode(MouseMode::VISIBLE);
         if self.login.is_none() {
-            let login = LoginUi::build(&self.queue);
+            let login = LoginUi::build(&self.queue, self.lib.as_ref().unwrap(), &self.settings);
             self.base_mut().add_child(&login.layer);
-            let mut user = login.username.clone();
-            user.grab_focus();
             self.login = Some(login);
         }
     }
@@ -210,15 +223,96 @@ impl WildforgeGame {
         let crafting = CraftingPanel::build(&mut hud.layer, &self.queue);
         crafting.connect(&self.queue, &session);
         let dialog = DialogPanel::build(&mut hud.layer, &self.queue);
+        let pause = PauseMenu::build(&mut hud.layer, &self.queue, &self.settings);
         self.base_mut().add_child(&hud.layer);
+        let mut world = world;
+        world.grade.set_enabled(self.settings.grading);
+        world
+            .camera
+            .set_controls(self.settings.sensitivity, self.settings.invert_y);
         self.game = Some(InGame {
             session,
             world,
             hud,
             crafting,
             dialog,
+            pause,
             enemies: Vec::new(),
         });
+    }
+
+    fn apply_display(&mut self) {
+        let mode = if self.settings.fullscreen {
+            WindowMode::FULLSCREEN
+        } else {
+            WindowMode::WINDOWED
+        };
+        let mut ds = DisplayServer::singleton();
+        if ds.window_get_mode() != mode {
+            ds.window_set_mode(mode);
+        }
+    }
+
+    /// Reads the open settings window, applies and saves it. A language change
+    /// rebuilds the interface and tells the server.
+    fn apply_settings(&mut self) {
+        let new = if let Some(g) = &self.game {
+            g.pause.settings.read(&self.settings)
+        } else if let Some(l) = &self.login {
+            l.settings.read(&self.settings)
+        } else {
+            return;
+        };
+        let lang_changed = new.lang != self.settings.lang;
+        self.settings = new;
+        self.settings.save();
+        crate::i18n::set_language(&self.settings.lang);
+        self.apply_display();
+        if let Some(g) = &mut self.game {
+            g.world.grade.set_enabled(self.settings.grading);
+            g.world
+                .camera
+                .set_controls(self.settings.sensitivity, self.settings.invert_y);
+        }
+        if lang_changed {
+            let lang = self.settings.lang.clone();
+            if self.game.is_some() {
+                self.send(json!({ "t": "lang", "opt": lang }));
+                self.rebuild_hud();
+            } else if let Some(mut l) = self.login.take() {
+                l.layer.queue_free();
+                self.show_login();
+                if let Some(l) = &mut self.login {
+                    l.show_settings();
+                }
+            }
+        } else if let Some(g) = &mut self.game {
+            g.pause.back();
+        } else if let Some(l) = &mut self.login {
+            l.back();
+        }
+    }
+
+    /// Rebuilds the in-game interface (after a language change).
+    fn rebuild_hud(&mut self) {
+        let Some(g) = &mut self.game else { return };
+        let mut old = g.hud.layer.clone();
+        old.queue_free();
+        let mut hud = Hud::build(&self.queue, g.session.minimap_texture());
+        let crafting = CraftingPanel::build(&mut hud.layer, &self.queue);
+        crafting.connect(&self.queue, &g.session);
+        let dialog = DialogPanel::build(&mut hud.layer, &self.queue);
+        let pause = PauseMenu::build(&mut hud.layer, &self.queue, &self.settings);
+        g.hud = hud;
+        g.crafting = crafting;
+        g.dialog = dialog;
+        g.pause = pause;
+        let layer = g.hud.layer.clone();
+        self.base_mut().add_child(&layer);
+        if let Some(g) = &mut self.game {
+            g.pause.back();
+            g.session.inv_version += 1;
+        }
     }
 
     fn set_status(&mut self, text: &str, error: bool) {
@@ -240,6 +334,7 @@ impl WildforgeGame {
         let ctrl = Input::singleton().is_physical_key_pressed(godot::global::Key::CTRL);
         !(ctrl
             || g.dialog.visible()
+            || g.pause.visible()
             || g.crafting.visible()
             || g.hud.cursor_wanted()
             || g.hud.chat_focused())
@@ -290,9 +385,6 @@ impl WildforgeGame {
     }
 
     fn run_script(&mut self, delta: f32) {
-        if self.game.is_none() {
-            return;
-        }
         let Some(sc) = &mut self.script else { return };
         if sc.wait > 0.0 {
             sc.wait -= delta;
@@ -329,6 +421,38 @@ impl WildforgeGame {
                 self.send(json!({ "t": "move", "dx": num(0), "dy": num(1) }));
             }
             "target" => self.next_target(),
+            "ui" => crate::ui::push(
+                &self.queue,
+                match arg {
+                    "play" => UiEvent::MenuPlay,
+                    "settings" => UiEvent::MenuSettings,
+                    "pause" => UiEvent::Resume,
+                    _ => UiEvent::MenuBack,
+                },
+            ),
+            "bag" => {
+                if let Some(g) = &mut self.game {
+                    g.hud.toggle_inventory();
+                }
+            }
+            "pause" => {
+                if let Some(g) = &mut self.game {
+                    g.pause.toggle();
+                }
+            }
+            "login" => {
+                if let (Some((user, pass)), Some(login)) = (arg.split_once(':'), &mut self.login) {
+                    login.username.set_text(user);
+                    login.password.set_text(pass);
+                    crate::ui::push(&self.queue, UiEvent::Register);
+                    crate::ui::push(&self.queue, UiEvent::Login);
+                }
+            }
+            "hud" => {
+                if let Some(g) = &mut self.game {
+                    g.hud.layer.set_visible(arg != "off");
+                }
+            }
             "attack" => self.attack(if arg == "heavy" { "heavy" } else { "light" }),
             "act" => {
                 let (kind, opt) = arg.split_once(' ').unwrap_or((arg, ""));
@@ -364,10 +488,14 @@ impl WildforgeGame {
         }
         if self.conn.is_none() {
             self.connected = false;
-            self.conn = Some(Connection::open(url));
+            self.conn = Some(Connection::open(url.clone()));
             self.set_status("Connecting...", false);
         }
-        self.send(json!({ "t": kind, "username": user, "password": pass }));
+        self.settings.server = url.clone();
+        self.settings.username = user.clone();
+        self.settings.save();
+        let lang = self.settings.lang.clone();
+        self.send(json!({ "t": kind, "username": user, "password": pass, "lang": lang }));
     }
 
     fn poll_network(&mut self) {
@@ -401,7 +529,11 @@ impl WildforgeGame {
         match m {
             ServerMsg::Registered { username } => {
                 self.set_status(
-                    &format!("Account '{username}' created! Logging in..."),
+                    &format!(
+                        "{}{username}{}",
+                        crate::i18n::tr("Account '"),
+                        crate::i18n::tr("' created! Logging in...")
+                    ),
                     false,
                 );
                 self.auth("login");
@@ -447,7 +579,7 @@ impl WildforgeGame {
                     .find(|e| e.id == g.session.you.target)
                     .map(|e| {
                         (
-                            format!("{} — level {}", e.name, e.level),
+                            format!("{} — {} {}", e.name, crate::i18n::tr("level"), e.level),
                             e.hp,
                             e.max_hp,
                             parse_color(RANK_COLORS[e.rank.clamp(0, 5) as usize]),
@@ -509,7 +641,11 @@ impl WildforgeGame {
                 self.chat_line(&line);
             }
             ServerMsg::Died { lost_gold } => {
-                self.chat_line(&format!("[color=#ff5544]You died and lost {lost_gold} gold. Respawned in Velhrad.[/color]"));
+                self.chat_line(&format!(
+                    "[color=#ff5544]{} {lost_gold} {}[/color]",
+                    crate::i18n::tr("You died and lost"),
+                    crate::i18n::tr("gold. Respawned in Velhrad.")
+                ));
             }
             ServerMsg::Unknown => {}
         }
@@ -571,6 +707,41 @@ impl WildforgeGame {
                     }
                     self.send(json!({ "t": "close" }));
                 }
+                UiEvent::MenuPlay => {
+                    if let Some(l) = &mut self.login {
+                        l.show_form();
+                    }
+                }
+                UiEvent::MenuSettings => {
+                    if let Some(g) = &mut self.game {
+                        g.pause.show_settings();
+                    } else if let Some(l) = &mut self.login {
+                        l.show_settings();
+                    }
+                }
+                UiEvent::MenuBack => {
+                    if let Some(g) = &mut self.game {
+                        g.pause.back();
+                    } else if let Some(l) = &mut self.login {
+                        l.back();
+                    }
+                }
+                UiEvent::Resume => {
+                    if let Some(g) = &mut self.game {
+                        g.pause.hide();
+                    }
+                }
+                UiEvent::Logout => {
+                    self.conn = None;
+                    self.connected = false;
+                    self.pending.clear();
+                    self.show_login();
+                }
+                UiEvent::Quit => {
+                    self.settings.save();
+                    self.base().get_tree().quit();
+                }
+                UiEvent::SettingsApply => self.apply_settings(),
             }
         }
     }
@@ -667,9 +838,10 @@ impl WildforgeGame {
                         if g.dialog.visible() {
                             g.dialog.hide();
                             self.send(json!({ "t": "close" }));
+                        } else if g.crafting.visible() {
+                            g.crafting.toggle();
                         } else if !g.hud.close_map() {
-                            g.world.entities.target = 0;
-                            self.send(json!({ "t": "target", "target": 0 }));
+                            g.pause.toggle();
                         }
                     }
                     continue;

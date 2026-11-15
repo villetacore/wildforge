@@ -109,10 +109,10 @@ impl Catalog {
     }
     pub fn item_name(&self, id: &str) -> String {
         if id == "gold" {
-            return "Gold".into();
+            return crate::i18n::tr("Gold");
         }
         self.item(id)
-            .map(|d| d.name.clone())
+            .map(|d| crate::i18n::tr(&d.name))
             .unwrap_or_else(|| id.to_string())
     }
     /// Resource for a node code from the `nodes` map string (1-based).

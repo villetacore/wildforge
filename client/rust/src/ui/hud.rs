@@ -5,22 +5,20 @@ use godot::classes::control::{FocusMode, MouseFilter, SizeFlags};
 use godot::classes::text_server::AutowrapMode;
 use godot::classes::texture_rect::ExpandMode;
 use godot::classes::{
-    Button, CanvasLayer, ColorRect, Control, HBoxContainer, ImageTexture, ItemList, Label,
-    LineEdit, PanelContainer, ProgressBar, RichTextLabel, StyleBoxFlat, TextureRect, VBoxContainer,
+    Button, CanvasLayer, ColorRect, Control, HBoxContainer, ImageTexture, Label, LineEdit,
+    PanelContainer, ProgressBar, RichTextLabel, StyleBoxFlat, TextureRect, VBoxContainer,
 };
 use godot::prelude::*;
 
 use super::{bar, button, label, line_edit, panel, push, UiEvent, UiQueue, SCREEN_H, SCREEN_W};
 use crate::content::{parse_color, ContentLibrary};
+use crate::i18n::tr;
 use crate::net::protocol::Mark;
 use crate::session::Session;
 
 const MINIMAP: f32 = 190.0;
 const MINIMAP_SPAN: f32 = 140.0; // tiles shown across the minimap
 const BIGMAP: f32 = 600.0;
-const SLOTS: [&str; 9] = [
-    "weapon", "offhand", "head", "chest", "legs", "hands", "feet", "ring", "amulet",
-];
 const SPELL_KEYS: [&str; 6] = ["R", "F", "G", "T", "Z", "X"];
 
 pub struct Hud {
@@ -50,9 +48,7 @@ pub struct Hud {
     bigmap_rect: Gd<TextureRect>,
     bigmap_marker: Gd<ColorRect>,
     bigmap_dots: Vec<Gd<Control>>,
-    inv_panel: Gd<PanelContainer>,
-    inventory: Gd<ItemList>,
-    equipment: Gd<ItemList>,
+    pub bag: super::bag::Bag,
     slots: Vec<Gd<Button>>,
     spell_buttons: Vec<Gd<Button>>,
     shown_version: u64,
@@ -193,70 +189,8 @@ impl Hud {
         bigmap.set_visible(false);
         layer.add_child(&bigmap);
 
-        // Inventory and equipment, right (I).
-        let mut inv_panel = panel(
-            Vector2::new(SCREEN_W - 262.0, MINIMAP + 48.0),
-            Vector2::new(252.0, 0.0),
-            0.8,
-        );
-        let mut iv = VBoxContainer::new_alloc();
-        iv.add_child(&label("Equipment", 15));
-        let mut equipment = ItemList::new_alloc();
-        equipment.set_custom_minimum_size(Vector2::new(0.0, 120.0));
-        equipment.set_focus_mode(FocusMode::NONE);
-        equipment.add_theme_font_size_override("font_size", 11);
-        iv.add_child(&equipment);
-        iv.add_child(&label("Inventory", 15));
-        let mut hint = label("double-click: use/equip · right-click: drop", 10);
-        hint.set_modulate(Color::from_rgba(1.0, 1.0, 1.0, 0.6));
-        iv.add_child(&hint);
-        let mut inventory = ItemList::new_alloc();
-        inventory.set_custom_minimum_size(Vector2::new(0.0, 175.0));
-        inventory.set_focus_mode(FocusMode::NONE);
-        inventory.set_allow_rmb_select(true);
-        inventory.add_theme_font_size_override("font_size", 12);
-        iv.add_child(&inventory);
-        let mut row1 = HBoxContainer::new_alloc();
-        let mut row2 = HBoxContainer::new_alloc();
-        for (i, (text, ev)) in [
-            ("Craft C", 0usize),
-            ("Hero K", 1),
-            ("Spells B", 2),
-            ("Pets H", 3),
-            ("Rep J", 4),
-            ("Jobs L", 5),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let mut b = button(text);
-            b.set_h_size_flags(SizeFlags::EXPAND_FILL);
-            b.add_theme_font_size_override("font_size", 11);
-            let qc = q.clone();
-            b.signals().pressed().connect(move || {
-                push(
-                    &qc,
-                    match ev {
-                        0 => UiEvent::ToggleCrafting,
-                        1 => UiEvent::Menu("char"),
-                        2 => UiEvent::Menu("spells"),
-                        3 => UiEvent::Menu("pets"),
-                        4 => UiEvent::Menu("rep"),
-                        _ => UiEvent::Menu("journal"),
-                    },
-                )
-            });
-            if i < 3 {
-                row1.add_child(&b)
-            } else {
-                row2.add_child(&b)
-            }
-        }
-        iv.add_child(&row1);
-        iv.add_child(&row2);
-        inv_panel.add_child(&iv);
-        inv_panel.set_visible(false);
-        layer.add_child(&inv_panel);
+        // The bag (I): grid inventory with icons and the equipment paper-doll.
+        let bag = super::bag::Bag::build(&mut layer, q, 36);
 
         // Combo counter, right of centre.
         let mut combo = label("", 34);
@@ -308,7 +242,8 @@ impl Hud {
         for i in 0..9 {
             let mut slot = button(&(i + 1).to_string());
             slot.set_custom_minimum_size(Vector2::new(56.0, 36.0));
-            slot.add_theme_constant_override("icon_max_width", 24);
+            slot.add_theme_constant_override("icon_max_width", 30);
+            slot.set_icon_alignment(godot::global::HorizontalAlignment::CENTER);
             slot.set_disabled(true);
             let qc = q.clone();
             slot.signals()
@@ -327,26 +262,6 @@ impl Hud {
         help.set_mouse_filter(MouseFilter::IGNORE);
         layer.add_child(&help);
 
-        let qc = q.clone();
-        inventory
-            .signals()
-            .item_activated()
-            .connect(move |i: i64| push(&qc, UiEvent::UseItem(i)));
-        let qc = q.clone();
-        inventory
-            .signals()
-            .item_clicked()
-            .connect(move |i: i64, _pos: Vector2, button: i64| {
-                if button == 2 {
-                    push(&qc, UiEvent::DropItem(i));
-                }
-            });
-        let qc = q.clone();
-        equipment.signals().item_activated().connect(move |i: i64| {
-            if let Some(slot) = SLOTS.get(i as usize) {
-                push(&qc, UiEvent::Unequip(slot.to_string()));
-            }
-        });
         let qc = q.clone();
         chat_input
             .signals()
@@ -380,9 +295,7 @@ impl Hud {
             bigmap_rect,
             bigmap_marker,
             bigmap_dots: Vec::new(),
-            inv_panel,
-            inventory,
-            equipment,
+            bag,
             slots,
             spell_buttons,
             shown_version: u64::MAX,
@@ -401,12 +314,11 @@ impl Hud {
 
     /// Windows that need a free mouse cursor.
     pub fn cursor_wanted(&self) -> bool {
-        self.inv_panel.is_visible() || self.bigmap.is_visible()
+        self.bag.visible() || self.bigmap.is_visible()
     }
 
     pub fn toggle_inventory(&mut self) {
-        let v = !self.inv_panel.is_visible();
-        self.inv_panel.set_visible(v);
+        self.bag.toggle();
     }
 
     pub fn toggle_map(&mut self) {
@@ -471,7 +383,7 @@ impl Hud {
         }
         // Town names on the world map.
         for t in &s.towns {
-            let mut text = label(&t.name, 13);
+            let mut text = label(&tr(&t.name), 13);
             text.set_position(Vector2::new(
                 t.x / n * BIGMAP - 30.0,
                 t.y / n * BIGMAP - 8.0,
@@ -493,22 +405,32 @@ impl Hud {
         } else {
             format!("  <{}>", you.title)
         };
-        self.name
-            .set_text(&format!("{}  ·  Level {}{}", s.my_name, you.level, title));
+        self.name.set_text(&format!(
+            "{}  ·  {} {}{}",
+            s.my_name,
+            tr("Level"),
+            you.level,
+            title
+        ));
         self.hp_label
-            .set_text(&format!("Health {} / {}", you.hp, you.max_hp));
+            .set_text(&format!("{} {} / {}", tr("Health"), you.hp, you.max_hp));
         self.hp.set_max(you.max_hp.max(1.0) as f64);
         self.hp.set_value(you.hp as f64);
         self.mana_label.set_text(&format!(
-            "Mana {} / {}   ·   XP {} / {}",
-            you.mana, you.max_mana, you.xp, you.xp_next
+            "{} {} / {}   ·   {} {} / {}",
+            tr("Mana"),
+            you.mana,
+            you.max_mana,
+            tr("XP"),
+            you.xp,
+            you.xp_next
         ));
         self.mana.set_max(you.max_mana.max(1.0) as f64);
         self.mana.set_value(you.mana as f64);
         self.stamina.set_max(you.max_stamina.max(1.0) as f64);
         self.stamina.set_value(you.stamina.max(0.0) as f64);
         self.combo.set_text(&if you.combo >= 2 {
-            format!("{} HIT COMBO", you.combo)
+            format!("{} {}", you.combo, tr("HIT COMBO"))
         } else {
             String::new()
         });
@@ -518,21 +440,32 @@ impl Hud {
         self.mood.set_value(you.mood as f64);
         let points = if you.stat_points + you.perk_points > 0 {
             format!(
-                "\n★ {} attribute / {} perk points — press K",
-                you.stat_points, you.perk_points
+                "\n★ {} {}{} {}",
+                you.stat_points,
+                tr("attribute / "),
+                you.perk_points,
+                tr("perk points — press K")
             )
         } else {
             String::new()
         };
         self.stats.set_text(&format!(
-            "ATK {}  DEF {}  SP {}  Crit {}%  Mood {}\nGold {}  Kills {}  Online {}{}",
+            "{} {}  {} {}  {} {}  {} {}%  {} {}\n{} {}  {} {}  {} {}{}",
+            tr("ATK"),
             you.attack,
+            tr("DEF"),
             you.defense,
+            tr("SP"),
             you.sp,
+            tr("Crit"),
             you.crit,
+            tr("Mood"),
             you.mood as i32,
+            tr("Gold"),
             you.gold,
+            tr("Kills"),
             you.kills,
+            tr("Online"),
             you.online,
             points
         ));
@@ -597,7 +530,7 @@ impl Hud {
                         "font_color",
                         if ready { c } else { c.darkened(0.55) },
                     );
-                    b.set_tooltip_text(&format!("{} — {} mana", sp.name, sp.mana));
+                    b.set_tooltip_text(&format!("{} — {} {}", sp.name, sp.mana, tr("mana")));
                 }
                 None => {
                     b.set_text(SPELL_KEYS[i]);
@@ -608,80 +541,27 @@ impl Hud {
 
         if s.inv_version != self.shown_version {
             self.shown_version = s.inv_version;
-            self.inventory.clear();
-            for slot in &mut self.slots {
-                slot.set_disabled(true);
-                slot.set_button_icon(Gd::<godot::classes::Texture2D>::null_arg());
-                slot.set_tooltip_text("");
-            }
-            for (i, st) in s.inventory.iter().enumerate() {
-                let name = s.stack_name(st);
-                let key = if i < 9 {
-                    format!("{}  ", i + 1)
-                } else {
-                    "    ".into()
-                };
-                let text = if st.qty > 1 {
-                    format!("{key}{name} ×{}", st.qty)
-                } else {
-                    format!("{key}{name}")
-                };
-                let (kind, color, tip) = match &st.g {
-                    Some(g) => (
-                        if g.slot == "weapon" {
-                            "weapon"
+            for (i, slot) in self.slots.iter_mut().enumerate() {
+                match s.inventory.get(i) {
+                    Some(st) => {
+                        slot.set_disabled(false);
+                        slot.set_button_icon(&super::icons::icon(st, &s.catalog));
+                        let qty = if st.qty > 1 {
+                            format!(" ×{}", st.qty)
                         } else {
-                            "armor"
-                        },
-                        parse_color(&g.color),
-                        g.lines.join("\n"),
-                    ),
-                    None => {
-                        let def = s.catalog.item(&st.item);
-                        (
-                            def.map(|d| d.kind.as_str()).unwrap_or("material"),
-                            def.map(|d| parse_color(&d.color)).unwrap_or(Color::WHITE),
-                            def.map(|d| d.desc.clone()).unwrap_or_default(),
-                        )
+                            String::new()
+                        };
+                        slot.set_tooltip_text(&format!("{}  {}{}", i + 1, s.stack_name(st), qty));
                     }
-                };
-                let icon_key = match &st.g {
-                    Some(g) => format!("g:{}:{}", g.base, g.color),
-                    None => st.item.clone(),
-                };
-                let icon = lib.icon(&icon_key, kind, color);
-                if let Some(slot) = self.slots.get_mut(i) {
-                    slot.set_disabled(false);
-                    slot.set_button_icon(&icon);
-                    slot.set_tooltip_text(&format!("{text}\n{tip}"));
-                }
-                self.inventory.add_item_ex(&text).icon(&icon).done();
-                if st.g.is_some() {
-                    self.inventory.set_item_custom_fg_color(i as i32, color);
-                }
-                self.inventory.set_item_tooltip(i as i32, &tip);
-            }
-            self.equipment.clear();
-            for (i, slot) in SLOTS.iter().enumerate() {
-                let (text, color, tip) = match s.equip.get(*slot) {
-                    Some(st) => match &st.g {
-                        Some(g) => (g.name.clone(), parse_color(&g.color), g.lines.join("\n")),
-                        None => (s.catalog.item_name(&st.item), Color::WHITE, String::new()),
-                    },
-                    None => (
-                        "—".to_string(),
-                        Color::from_rgba(1.0, 1.0, 1.0, 0.4),
-                        String::new(),
-                    ),
-                };
-                let label = format!("{:<8} {}", slot, text);
-                self.equipment.add_item(&label);
-                self.equipment.set_item_custom_fg_color(i as i32, color);
-                if !tip.is_empty() {
-                    self.equipment
-                        .set_item_tooltip(i as i32, &(tip + "\n(double-click to unequip)"));
+                    None => {
+                        slot.set_disabled(true);
+                        slot.set_button_icon(Gd::<godot::classes::Texture2D>::null_arg());
+                        slot.set_tooltip_text("");
+                    }
                 }
             }
         }
+        self.bag.update(s);
+        let _ = lib;
     }
 }

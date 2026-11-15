@@ -24,6 +24,8 @@ pub struct CameraRig {
     snapped: bool,
     trauma: f32,
     t: f32,
+    sensitivity: f32,
+    invert: f32,
 }
 
 impl CameraRig {
@@ -47,6 +49,8 @@ impl CameraRig {
             snapped: false,
             trauma: 0.0,
             t: 0.0,
+            sensitivity: 1.0,
+            invert: 1.0,
         }
     }
 
@@ -56,9 +60,15 @@ impl CameraRig {
     }
 
     /// Mouse drag in pixels.
+    pub fn set_controls(&mut self, sensitivity: f32, invert: bool) {
+        self.sensitivity = sensitivity;
+        self.invert = if invert { -1.0 } else { 1.0 };
+    }
+
     pub fn rotate(&mut self, dx: f32, dy: f32) {
-        self.target_yaw -= dx * 0.006;
-        self.target_pitch = (self.target_pitch + dy * 0.005).clamp(MIN_PITCH, MAX_PITCH);
+        self.target_yaw -= dx * 0.006 * self.sensitivity;
+        self.target_pitch = (self.target_pitch + dy * 0.005 * self.sensitivity * self.invert)
+            .clamp(MIN_PITCH, MAX_PITCH);
     }
 
     /// Adds screen shake (0..1).

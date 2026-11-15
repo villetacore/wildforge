@@ -49,7 +49,6 @@ pub struct ContentLibrary {
     textures: RefCell<HashMap<String, Option<Gd<Texture2D>>>>,
     normals: RefCell<HashMap<String, Option<Gd<Texture2D>>>>,
     materials: RefCell<HashMap<String, Gd<StandardMaterial3D>>>,
-    icons: RefCell<HashMap<String, Gd<Texture2D>>>,
     gltf: RefCell<HashMap<String, Option<Gd<GltfState>>>>,
 }
 
@@ -67,7 +66,6 @@ impl ContentLibrary {
             textures: RefCell::default(),
             normals: RefCell::default(),
             materials: RefCell::default(),
-            icons: RefCell::default(),
             gltf: RefCell::default(),
         }
     }
@@ -87,6 +85,17 @@ impl ContentLibrary {
             .borrow_mut()
             .insert(name.to_string(), tex.clone());
         tex
+    }
+
+    /// An interface image from content/ui/<name>.png.
+    pub fn ui_texture(&self, name: &str) -> Option<Gd<Texture2D>> {
+        let path = self.dir.as_ref()?.join("ui").join(format!("{name}.png"));
+        if !path.exists() {
+            return None;
+        }
+        let mut img = Image::load_from_file(path.to_string_lossy().as_ref())?;
+        img.generate_mipmaps();
+        ImageTexture::create_from_image(&img).map(|t| t.upcast::<Texture2D>())
     }
 
     /// A new instance of content/models/<name>.glb, parsed once and cached.
@@ -210,70 +219,5 @@ impl ContentLibrary {
         m.set_uv1_scale(Vector3::splat(scale));
         self.materials.borrow_mut().insert(key, m.clone());
         m
-    }
-
-    /// A small generated icon for an inventory item, shaped by item type.
-    pub fn icon(&self, item_id: &str, kind: &str, color: Color) -> Gd<Texture2D> {
-        if let Some(t) = self.icons.borrow().get(item_id) {
-            return t.clone();
-        }
-        const S: i32 = 20;
-        let mut img =
-            Image::create_empty(S, S, false, godot::classes::image::Format::RGBA8).unwrap();
-        let dark = color.darkened(0.5);
-        for y in 0..S {
-            for x in 0..S {
-                let (fx, fy) = (x as f32 - 9.5, y as f32 - 9.5);
-                let inside = match kind {
-                    "potion" => {
-                        fx * fx + (fy - 2.0) * (fy - 2.0) < 42.0
-                            || (fx.abs() < 2.5 && fy < -2.0 && fy > -8.5)
-                    }
-                    "weapon" => (fx + fy).abs() < 2.5 && fx > -8.5 && fx < 8.5,
-                    "armor" => fx.abs() < 7.5 - (fy.max(0.0) * 0.5) && fy > -8.0 && fy < 8.5,
-                    "tool" => {
-                        (fy < -4.0 && fy > -8.5 && fx.abs() < 8.0)
-                            || (fx.abs() < 1.8 && (-4.0..9.0).contains(&fy))
-                    }
-                    _ => fx.abs() < 7.0 && fy.abs() < 7.0 && (fx.abs() + fy.abs()) < 12.0,
-                };
-                let edge = inside && {
-                    let near = |dx: f32, dy: f32| {
-                        let (gx, gy) = (fx + dx, fy + dy);
-                        match kind {
-                            "potion" => {
-                                gx * gx + (gy - 2.0) * (gy - 2.0) < 42.0
-                                    || (gx.abs() < 2.5 && gy < -2.0 && gy > -8.5)
-                            }
-                            "weapon" => (gx + gy).abs() < 2.5 && gx > -8.5 && gx < 8.5,
-                            "armor" => {
-                                gx.abs() < 7.5 - (gy.max(0.0) * 0.5) && gy > -8.0 && gy < 8.5
-                            }
-                            "tool" => {
-                                (gy < -4.0 && gy > -8.5 && gx.abs() < 8.0)
-                                    || (gx.abs() < 1.8 && (-4.0..9.0).contains(&gy))
-                            }
-                            _ => gx.abs() < 7.0 && gy.abs() < 7.0 && (gx.abs() + gy.abs()) < 12.0,
-                        }
-                    };
-                    !(near(1.0, 0.0) && near(-1.0, 0.0) && near(0.0, 1.0) && near(0.0, -1.0))
-                };
-                let c = if edge {
-                    dark
-                } else if inside {
-                    color.lightened(((-fx - fy) / 30.0).max(0.0) as f64)
-                } else {
-                    Color::from_rgba(0.0, 0.0, 0.0, 0.0)
-                };
-                img.set_pixel(x, y, c);
-            }
-        }
-        let tex = ImageTexture::create_from_image(&img)
-            .unwrap()
-            .upcast::<Texture2D>();
-        self.icons
-            .borrow_mut()
-            .insert(item_id.to_string(), tex.clone());
-        tex
     }
 }

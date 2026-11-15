@@ -58,12 +58,12 @@ func send(ws *websocket.Conn, v any) {
 
 // authenticate loops until the client logs in successfully. Registering does
 // not log in, so clients send "login" after "registered".
-func (s *Server) authenticate(ws *websocket.Conn) (string, json.RawMessage, bool) {
+func (s *Server) authenticate(ws *websocket.Conn) (string, string, json.RawMessage, bool) {
 	for {
 		ws.SetReadDeadline(time.Now().Add(2 * time.Minute))
 		var m protocol.Auth
 		if err := ws.ReadJSON(&m); err != nil {
-			return "", nil, false
+			return "", "", nil, false
 		}
 		if err := validate(m); err != nil {
 			send(ws, protocol.NewError(err.Error()))
@@ -83,7 +83,7 @@ func (s *Server) authenticate(ws *websocket.Conn) (string, json.RawMessage, bool
 				send(ws, protocol.NewError(err.Error()))
 				continue
 			}
-			return m.Username, ch, true
+			return m.Username, m.Lang, ch, true
 		default:
 			send(ws, protocol.NewError("log in first"))
 		}
@@ -98,14 +98,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer ws.Close()
 	ws.SetReadLimit(8 * 1024)
 
-	name, ch, ok := s.authenticate(ws)
+	name, lang, ch, ok := s.authenticate(ws)
 	if !ok {
 		return
 	}
 
 	id := s.nextID.Add(1)
 	out := make(chan []byte, 256)
-	s.game.Join(id, name, ch, out)
+	s.game.Join(id, name, lang, ch, out)
 
 	writerDone := make(chan struct{})
 	go func() {

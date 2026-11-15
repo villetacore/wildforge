@@ -605,6 +605,7 @@ impl Entities {
                     .unwrap_or_else(|| models::actor(&e.model, lib, &e.tex, color));
                 if !e.glow.is_empty() {
                     let glow = parse_color(&e.glow);
+                    super::rig::glow(&model, glow);
                     let mut l = models::light(glow, if e.rank >= 3 { 1.6 } else { 0.8 }, 3.5);
                     l.set_position(Vector3::new(0.0, 1.0, 0.0));
                     model.root.add_child(&l);
@@ -683,7 +684,11 @@ impl Entities {
                     .and_then(|(file, w, o)| super::rig::character(lib, file, w, o, None))
                     .unwrap_or_else(|| models::humanoid(lib, &outfit_style(n)))
             };
-            let label = format!("{}\n<{}>", n.name, n.title);
+            let label = format!(
+                "{}\n<{}>",
+                crate::i18n::tr(&n.name),
+                crate::i18n::tr(&n.title)
+            );
             let mut a = self.spawn_actor(
                 model,
                 1.0,

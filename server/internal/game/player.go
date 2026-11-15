@@ -6,6 +6,7 @@ import (
 	"log"
 	"math"
 
+	"github.com/villetacore/wildforge/server/internal/i18n"
 	"github.com/villetacore/wildforge/server/internal/protocol"
 )
 
@@ -27,6 +28,8 @@ type Player struct {
 	Zone     int
 	invSig   string
 	God      bool // dev: ignore damage
+	Lang     string
+	tr       *i18n.Table
 	A        Action
 	out      chan []byte
 }
@@ -39,6 +42,9 @@ func (p *Player) sendRaw(b []byte) {
 }
 
 func (p *Player) send(v any) {
+	if p.tr != nil {
+		v = localize(p.tr, v)
+	}
 	b, err := json.Marshal(v)
 	if err != nil {
 		log.Printf("marshal: %v", err)
@@ -83,6 +89,7 @@ func (g *Game) join(ev event) {
 		ch.X, ch.Y = g.world.SpawnX, g.world.SpawnY
 	}
 	p := &Player{ID: ev.id, Name: ev.name, Ch: ch, SinceHit: 99, out: ev.out, SpellCD: map[string]float64{}, Zone: -1}
+	g.setLang(p, ev.lang)
 	p.S = g.computeStats(ch)
 	p.A.Stamina = p.maxStamina()
 	p.A.FaceY = 1
@@ -187,6 +194,8 @@ func (g *Game) input(p *Player, m protocol.ClientMsg) {
 		g.openMenu(p, m.Menu)
 	case "tame":
 		g.tame(p)
+	case "lang":
+		g.setLang(p, m.Opt)
 	case "close":
 		p.Dialog = 0
 	}

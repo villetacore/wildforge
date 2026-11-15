@@ -7,7 +7,7 @@ use godot::classes::{CanvasLayer, ItemList, Label, PanelContainer, VBoxContainer
 use godot::prelude::*;
 
 use super::{button, label, panel, push, UiEvent, UiQueue, SCREEN_W};
-use crate::content::{parse_color, ContentLibrary};
+use crate::content::ContentLibrary;
 use crate::session::Session;
 
 pub struct CraftingPanel {
@@ -93,7 +93,7 @@ impl CraftingPanel {
             .and_then(|i| self.recipes.get(*i as usize).cloned())
     }
 
-    pub fn update(&mut self, s: &Session, lib: &ContentLibrary) {
+    pub fn update(&mut self, s: &Session, _lib: &ContentLibrary) {
         if !self.root.is_visible() {
             return;
         }
@@ -111,12 +111,16 @@ impl CraftingPanel {
                 } else {
                     String::new()
                 };
-                let (kind, color) = def
-                    .map(|d| (d.kind.as_str(), parse_color(&d.color)))
-                    .unwrap_or(("material", Color::WHITE));
                 self.list
                     .add_item_ex(&format!("{name}{qty}"))
-                    .icon(&lib.icon(&r.result, kind, color))
+                    .icon(&super::icons::icon(
+                        &crate::net::protocol::Stack {
+                            item: r.result.clone(),
+                            qty: 1,
+                            g: None,
+                        },
+                        &s.catalog,
+                    ))
                     .done();
                 let ok = s.can_craft(r);
                 let c = if ok {
@@ -127,7 +131,7 @@ impl CraftingPanel {
                 self.list.set_item_custom_fg_color(i as i32, c);
                 let tip = format!(
                     "{}\n{}",
-                    def.map(|d| d.desc.as_str()).unwrap_or(""),
+                    crate::i18n::tr(def.map(|d| d.desc.as_str()).unwrap_or("")),
                     s.ingredients_text(r)
                 );
                 self.list.set_item_tooltip(i as i32, &tip);
@@ -147,7 +151,12 @@ impl CraftingPanel {
                     .item(&r.result)
                     .map(|d| d.desc.clone())
                     .unwrap_or_default();
-                format!("{desc}\nNeeds: {}", s.ingredients_text(r))
+                format!(
+                    "{}\n{}{}",
+                    crate::i18n::tr(&desc),
+                    crate::i18n::tr("Needs: "),
+                    s.ingredients_text(r)
+                )
             }
             None => "Select a recipe to see what it needs.".into(),
         };

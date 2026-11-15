@@ -16,6 +16,7 @@ import (
 	"github.com/villetacore/wildforge/server/internal/config"
 	"github.com/villetacore/wildforge/server/internal/content"
 	"github.com/villetacore/wildforge/server/internal/game"
+	"github.com/villetacore/wildforge/server/internal/i18n"
 	"github.com/villetacore/wildforge/server/internal/netserver"
 	"github.com/villetacore/wildforge/server/internal/storage"
 	"github.com/villetacore/wildforge/server/internal/world"
@@ -34,6 +35,11 @@ func main() {
 	}
 	w := world.Generate(cfg.Seed, pack)
 	g := game.New(pack, w, store)
+	locales, err := i18n.Load(cfg.ContentDir)
+	if err != nil {
+		log.Fatalf("locales: %v", err)
+	}
+	g.SetLocales(locales)
 
 	stop := make(chan struct{})
 	done := make(chan struct{})

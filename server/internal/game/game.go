@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/villetacore/wildforge/server/internal/content"
+	"github.com/villetacore/wildforge/server/internal/i18n"
 	"github.com/villetacore/wildforge/server/internal/protocol"
 	"github.com/villetacore/wildforge/server/internal/world"
 )
@@ -49,6 +50,7 @@ type event struct {
 	kind      eventKind
 	id        int64
 	name      string
+	lang      string
 	character json.RawMessage
 	out       chan []byte
 	msg       protocol.ClientMsg
@@ -85,6 +87,7 @@ type Game struct {
 	clock       float64
 	contractT   float64
 	events      chan event
+	locales     map[string]*i18n.Table
 }
 
 func New(pack *content.Pack, w *world.World, saver Saver) *Game {
@@ -111,8 +114,8 @@ func New(pack *content.Pack, w *world.World, saver Saver) *Game {
 
 // Join adds a logged-in player. Messages for the client are sent on out; the
 // game closes out when the player is removed or rejected.
-func (g *Game) Join(id int64, name string, character json.RawMessage, out chan []byte) {
-	g.events <- event{kind: evJoin, id: id, name: name, character: character, out: out}
+func (g *Game) Join(id int64, name, lang string, character json.RawMessage, out chan []byte) {
+	g.events <- event{kind: evJoin, id: id, name: name, lang: lang, character: character, out: out}
 }
 
 func (g *Game) Input(id int64, msg protocol.ClientMsg) {
@@ -167,7 +170,11 @@ func (g *Game) broadcast(v any) {
 		return
 	}
 	for _, p := range g.players {
-		p.sendRaw(b)
+		if p.tr != nil {
+			p.send(v) // translated per player
+		} else {
+			p.sendRaw(b)
+		}
 	}
 }
 

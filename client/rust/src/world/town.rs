@@ -1098,7 +1098,7 @@ fn sign(ctx: &mut Ctx, pos: Vector3, yaw: f32, text: &str) {
         return;
     }
     let mut l = Label3D::new_alloc();
-    l.set_text(text);
+    l.set_text(&crate::i18n::tr(text));
     l.set_font_size(28);
     l.set_pixel_size(0.008);
     l.set_outline_size(8);

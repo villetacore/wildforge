@@ -14,6 +14,7 @@ type Auth struct {
 	T        string `json:"t"`
 	Username string `json:"username"`
 	Password string `json:"password"`
+	Lang     string `json:"lang,omitempty"`
 }
 
 // ClientMsg is any in-game message. Types: move{dx,dy}, attack, gather

@@ -11,9 +11,11 @@
 
 mod app;
 mod content;
+mod i18n;
 mod input;
 mod net;
 mod session;
+mod settings;
 mod ui;
 mod world;
 

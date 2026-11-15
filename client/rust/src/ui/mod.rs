@@ -2,10 +2,15 @@
 //! `UiEvent`s into a shared queue that the app drains every frame, so UI code
 //! never calls back into game logic directly.
 
+pub mod bag;
 pub mod crafting;
 pub mod dialog;
 pub mod hud;
+pub mod icons;
 pub mod login;
+pub mod pause;
+pub mod settings;
+pub mod theme;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -30,6 +35,13 @@ pub enum UiEvent {
     DialogOption(String),
     DialogSubmit(String),
     DialogClose,
+    MenuPlay,
+    MenuSettings,
+    MenuBack,
+    Quit,
+    Resume,
+    Logout,
+    SettingsApply,
 }
 
 pub type UiQueue = Rc<RefCell<VecDeque<UiEvent>>>;
@@ -52,6 +64,7 @@ pub fn panel(pos: Vector2, size: Vector2, alpha: f32) -> Gd<PanelContainer> {
     style.set_shadow_color(Color::from_rgba(0.0, 0.0, 0.0, 0.45));
     style.set_shadow_size(6);
     p.add_theme_stylebox_override("panel", &style);
+    p.set_theme(&theme::theme());
     p.set_position(pos);
     p.set_size(size);
     p
@@ -59,7 +72,7 @@ pub fn panel(pos: Vector2, size: Vector2, alpha: f32) -> Gd<PanelContainer> {
 
 pub fn label(text: &str, size: i32) -> Gd<Label> {
     let mut l = Label::new_alloc();
-    l.set_text(text);
+    l.set_text(&crate::i18n::tr(text));
     l.add_theme_font_size_override("font_size", size);
     if size >= 16 {
         l.add_theme_color_override("font_color", Color::from_rgb(0.99, 0.84, 0.52));
@@ -69,7 +82,7 @@ pub fn label(text: &str, size: i32) -> Gd<Label> {
 
 pub fn line_edit(placeholder: &str, text: &str) -> Gd<LineEdit> {
     let mut e = LineEdit::new_alloc();
-    e.set_placeholder(placeholder);
+    e.set_placeholder(&crate::i18n::tr(placeholder));
     e.set_text(text);
     e.set_custom_minimum_size(Vector2::new(0.0, 34.0));
     e
@@ -77,7 +90,7 @@ pub fn line_edit(placeholder: &str, text: &str) -> Gd<LineEdit> {
 
 pub fn button(text: &str) -> Gd<Button> {
     let mut b = Button::new_alloc();
-    b.set_text(text);
+    b.set_text(&crate::i18n::tr(text));
     b.set_focus_mode(FocusMode::NONE); // so Space never "clicks" a button
     b.set_custom_minimum_size(Vector2::new(0.0, 32.0));
     b
