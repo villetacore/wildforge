@@ -158,6 +158,13 @@ func (w *World) buildTowns() {
 	}
 }
 
+// The bastions follow the old town and the western escarpment.
+var velhradWalls = [][2]float64{
+	{-.98, -.49}, {-.77, -.87}, {-.34, -.94}, {-.03, -.77},
+	{.31, -.94}, {.74, -.79}, {1.00, -.47}, {1.00, .48},
+	{.75, .85}, {.26, .97}, {-.21, .85}, {-.66, .90}, {-.96, .51},
+}
+
 // buildCapital lays out Velhrad, a city on both banks of the river: the
 // castle hill with palace and cathedral on the west bank, the Old Town with
 // its square, astronomical clock and twin-spired church on the east bank,
@@ -168,7 +175,11 @@ func (w *World) buildCapital(ti int) {
 	R := int(t.R)
 	style := townStyles["capital"]
 	reserved := map[int]bool{}
-	inCity := func(x, y int) bool { return math.Hypot(float64(x-c)+.5, float64(y-c)+.5) < float64(R)-0.5 }
+	edge := func(x, y int) float64 {
+		r := float64(R)
+		return outlineDistance((float64(x-c)+.5)/r, (float64(y-c)+.5)/r, velhradWalls) * r
+	}
+	inCity := func(x, y int) bool { return edge(x, y) > .5 }
 
 	// Ground: everything dry inside the walls becomes cobble.
 	for y := c - R - 2; y <= c+R+2; y++ {
@@ -176,17 +187,17 @@ func (w *World) buildCapital(ti int) {
 			if !w.InBounds(x, y) {
 				continue
 			}
-			d := math.Hypot(float64(x-c)+.5, float64(y-c)+.5)
+			d := edge(x, y)
 			cur := w.at(x, y)
 			switch {
-			case d < float64(R)-0.5:
+			case d > .5:
 				if cur != Water && cur != Bridge {
 					w.set(x, y, Cobble)
 				}
 				if cur == Road || cur == Bridge {
 					reserved[w.Index(x, y)] = true
 				}
-			case d < float64(R)+1:
+			case d > -1.05:
 				if cur == Road || cur == Bridge {
 					reserved[w.Index(x, y)] = true // gate
 					if cur == Road {
@@ -195,7 +206,7 @@ func (w *World) buildCapital(ti int) {
 				} else if cur != Water {
 					w.set(x, y, CityWall)
 				}
-			case d < float64(R)+3 && cur != Water && cur != Bridge && cur != Road:
+			case d > -3 && cur != Water && cur != Bridge && cur != Road:
 				w.set(x, y, Grass)
 			}
 		}

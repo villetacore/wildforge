@@ -70,43 +70,11 @@ fn fire(ctx: &mut Ctx, pos: Vector3, scale: f32, color: Color) {
 }
 
 fn campfire(ctx: &mut Ctx, pos: Vector3) {
-    let stone = ctx.mat("stone", "#8a8680", 1.0);
-    for i in 0..9 {
-        let a = i as f32 / 9.0 * TAU;
-        ctx.add(
-            sphere(0.13, 0.18, 6, 3),
-            &stone,
-            at(pos + Vector3::new(a.cos() * 0.5, 0.06, a.sin() * 0.5)),
-        );
-    }
-    let wood = ctx.mat("wood", "#5a3a22", 1.0);
-    for yaw in [0.3f32, 1.9, 3.3] {
-        ctx.add(
-            cylinder(0.06, 0.07, 0.8, 6),
-            &wood,
-            rot(
-                pos + Vector3::UP * 0.12,
-                Vector3::new(FRAC_PI_2 - 0.25, yaw, 0.0),
-                Vector3::ONE,
-            ),
-        );
-    }
-    fire(
-        ctx,
-        pos + Vector3::UP * 0.05,
-        1.0,
-        Color::from_rgb(1.0, 0.55, 0.2),
-    );
-    // A log to sit on.
-    ctx.add(
-        cylinder(0.16, 0.16, 1.3, 8),
-        &wood,
-        rot(
-            pos + Vector3::new(0.0, 0.16, 1.2),
-            Vector3::new(0.0, 0.0, FRAC_PI_2),
-            Vector3::ONE,
-        ),
-    );
+    ctx.painted_prop(5, pos, Vector2::new(1.7, 1.65));
+    let mut light = models::light(Color::from_rgb(1.0, 0.55, 0.2), 1.2, 6.0);
+    light.set_position(pos + Vector3::UP * 0.55);
+    ctx.root.add_child(&light);
+    ctx.flames.push((light, 1.2));
 }
 
 fn tent(ctx: &mut Ctx, s: &Structure, c: Vector3) {
@@ -285,36 +253,6 @@ fn field(ctx: &mut Ctx, s: &Structure, c: Vector3) {
     );
 }
 
-fn rack(ctx: &mut Ctx, s: &Structure, c: Vector3) {
-    let wood = ctx.mat("wood", "#6a4a2a", 1.0);
-    let pelt = ctx.mat("leather", "#8a6a4a", 1.0);
-    let long = s.h as f32;
-    for z in [-0.45f32, 0.45] {
-        ctx.add(
-            cylinder(0.05, 0.06, 1.8, 6),
-            &wood,
-            at(c + Vector3::new(0.0, 0.9, z * long)),
-        );
-    }
-    ctx.add(
-        cube(Vector3::new(0.08, 0.08, long)),
-        &wood,
-        at(c + Vector3::UP * 1.75),
-    );
-    for i in 0..3 {
-        let z = (i as f32 - 1.0) * long * 0.28;
-        ctx.add(
-            cube(Vector3::new(0.04, 0.9, 0.5)),
-            &pelt,
-            rot(
-                c + Vector3::new(0.0, 1.25, z),
-                Vector3::new(0.0, 0.0, 0.1 * (i as f32 - 1.0)),
-                Vector3::ONE,
-            ),
-        );
-    }
-}
-
 fn altar(ctx: &mut Ctx, c: Vector3) {
     let stone = ctx.mat("stone_blocks", "#3a3438", 1.0);
     ctx.add(
@@ -410,29 +348,6 @@ fn ruin(ctx: &mut Ctx, s: &Structure, base: f32) {
             }
         }
     }
-}
-
-fn pillar(ctx: &mut Ctx, c: Vector3) {
-    let marble = ctx.mat("marble", "#d8d4cc", 1.0);
-    ctx.add(
-        cube(Vector3::new(0.9, 0.25, 0.9)),
-        &marble,
-        at(c + Vector3::UP * 0.12),
-    );
-    ctx.add(
-        cylinder(0.32, 0.36, 1.9, 12),
-        &marble,
-        at(c + Vector3::UP * 1.2),
-    );
-    ctx.add(
-        cylinder(0.32, 0.32, 1.1, 12),
-        &marble,
-        rot(
-            c + Vector3::new(1.0, 0.32, 0.6),
-            Vector3::new(0.0, 0.7, FRAC_PI_2),
-            Vector3::ONE,
-        ),
-    );
 }
 
 fn shrine(ctx: &mut Ctx, s: &Structure, c: Vector3) {
@@ -764,11 +679,11 @@ pub(super) fn build(ctx: &mut Ctx, s: &Structure, center: Vector3, base: f32) ->
         "campfire" => campfire(ctx, center),
         "mill" => windmill(ctx, s, center),
         "field" => field(ctx, s, center),
-        "rack" => rack(ctx, s, center),
+        "rack" => ctx.painted_prop(8, center, Vector2::new(s.w as f32 + 0.4, 2.3)),
         "altar" => altar(ctx, center),
         "brazier" => brazier(ctx, center),
         "ruin" => ruin(ctx, s, base),
-        "pillar" => pillar(ctx, center),
+        "pillar" => ctx.painted_prop(10, center, Vector2::new(1.2, 2.5)),
         "shrine" => shrine(ctx, s, center),
         "cauldron" => cauldron(ctx, center),
         "mine" => mouth(ctx, s, center, true),

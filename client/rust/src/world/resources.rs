@@ -1,10 +1,11 @@
-//! Gatherable resource nodes (trees, rocks, ores, crystals, herbs) drawn with
-//! one MultiMesh per model part and 64x64 tile chunk, so distant chunks are
+//! Painted resource cards drawn with one MultiMesh per sprite and tile chunk.
+//! Distant chunks are
 //! culled. Depleted nodes are hidden by collapsing their instance
 //! transforms; gathering makes a node shake briefly.
 
 use std::collections::{HashMap, HashSet};
 
+use godot::classes::base_material_3d::Flags;
 use godot::classes::geometry_instance_3d::VisibilityRangeFadeMode;
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{Material, MultiMesh, MultiMeshInstance3D, Node3D};
@@ -22,6 +23,7 @@ struct Group {
     kind: usize,
     multimeshes: Vec<Gd<MultiMesh>>,
     node_tf: Vec<Transform3D>,
+    canopy: bool,
 }
 
 pub struct ResourceField {
@@ -31,6 +33,7 @@ pub struct ResourceField {
     slots: HashMap<usize, (usize, usize)>,
     shakes: Vec<(usize, f32)>,
     dead: HashSet<usize>,
+    faded: HashSet<usize>,
     size: usize,
 }
 
@@ -60,7 +63,39 @@ impl ResourceField {
             .resources
             .iter()
             .map(|def| {
-                models::resource_parts(&def.model, &def.texture, parse_color(&def.color), lib)
+                let (index, size) = match def.id.as_str() {
+                    "elder" => (1, Vector2::new(4.0, 6.6)),
+                    "pine" => (2, Vector2::new(3.9, 5.7)),
+                    "palm" => (3, Vector2::new(3.2, 5.1)),
+                    "mangrove" => (4, Vector2::new(4.2, 5.3)),
+                    "deadtree" => (5, Vector2::new(3.6, 5.4)),
+                    "rock" => (6, Vector2::new(2.2, 1.95)),
+                    "iron" | "copper" => (7, Vector2::new(2.0, 1.85)),
+                    "silver" | "mithril" | "adamant" => (8, Vector2::new(2.0, 1.85)),
+                    "crystal" => (9, Vector2::new(1.7, 2.25)),
+                    "herb" => (10, Vector2::new(1.15, 1.25)),
+                    "tree" | "yew" => (0, Vector2::new(4.8, 5.1)),
+                    _ => {
+                        return models::resource_parts(
+                            &def.model,
+                            &def.texture,
+                            parse_color(&def.color),
+                            lib,
+                        )
+                    }
+                };
+                let mut part = lib.scenery().nature(index, size);
+                if index <= 5 {
+                    part.material = part.material.duplicate_resource();
+                    part.material
+                        .set_flag(Flags::ALBEDO_FROM_VERTEX_COLOR, true);
+                }
+                if matches!(def.id.as_str(), "adamant" | "mithril" | "yew") {
+                    part.material = part.material.duplicate_resource();
+                    part.material
+                        .set_albedo(Color::WHITE.lerp(parse_color(&def.color), 0.32));
+                }
+                vec![part]
             })
             .collect();
         let chunks = size.div_ceil(CHUNK);
@@ -87,19 +122,24 @@ impl ResourceField {
                     models::trs(
                         Vector3::new(x, super::terrain::height(x + jitter.x, y + jitter.z), y)
                             + jitter,
-                        rand01(i, 4) * std::f32::consts::TAU,
+                        0.0,
                         Vector3::splat(s),
                     )
                 })
                 .collect();
+            let canopy = parts[k].len() == 1 && parts[k][0].local.basis.col_b().length() > 4.0;
             let mut multimeshes = Vec::new();
             for part in &parts[k] {
                 let mut mm = MultiMesh::new_gd();
                 mm.set_transform_format(TransformFormat::TRANSFORM_3D);
                 mm.set_mesh(&part.mesh);
+                mm.set_use_colors(canopy);
                 mm.set_instance_count(tiles.len() as i32);
                 for (n, tf) in node_tf.iter().enumerate() {
                     mm.set_instance_transform(n as i32, *tf * part.local);
+                    if canopy {
+                        mm.set_instance_color(n as i32, Color::WHITE);
+                    }
                 }
                 let mut mmi = MultiMeshInstance3D::new_alloc();
                 mmi.set_multimesh(&mm);
@@ -118,6 +158,7 @@ impl ResourceField {
                 kind: k,
                 multimeshes,
                 node_tf,
+                canopy,
             });
         }
         parent.add_child(&root);
@@ -128,6 +169,7 @@ impl ResourceField {
             slots,
             shakes: Vec::new(),
             dead: HashSet::new(),
+            faded: HashSet::new(),
             size,
         };
         for &i in depleted {
@@ -172,6 +214,44 @@ impl ResourceField {
                 mm.set_instance_transform(n as i32, hidden(tf * part.local));
             }
         }
+    }
+
+    /// Hide tree cards that sit between the camera and someone standing there.
+    pub fn reveal_actors(&mut self, positions: &[Vector3], view: Basis) {
+        let end = self.size as i32;
+        let mut faded = HashSet::new();
+        for pos in positions {
+            let chest = *pos + Vector3::UP;
+            let x = pos.x.floor() as i32;
+            let z = pos.z.floor() as i32;
+            for row in (z - 7).max(0)..(z + 8).min(end) {
+                for col in (x - 7).max(0)..(x + 8).min(end) {
+                    let tile = row as usize * self.size + col as usize;
+                    let Some(&(bucket, item)) = self.slots.get(&tile) else {
+                        continue;
+                    };
+                    let group = &self.groups[bucket];
+                    if !group.canopy || self.dead.contains(&tile) {
+                        continue;
+                    }
+                    let card = group.node_tf[item] * self.parts[group.kind][0].local;
+                    let delta = card.origin - chest;
+                    if delta.dot(view.col_c()) > 0.0
+                        && delta.dot(view.col_a()).abs() < card.basis.col_a().length() * 0.51
+                        && delta.dot(view.col_b()).abs() < card.basis.col_b().length() * 0.51
+                    {
+                        faded.insert(tile);
+                    }
+                }
+            }
+        }
+        for &tile in faded.symmetric_difference(&self.faded) {
+            let (bucket, item) = self.slots[&tile];
+            let alpha = if faded.contains(&tile) { 0.06 } else { 1.0 };
+            self.groups[bucket].multimeshes[0]
+                .set_instance_color(item as i32, Color::from_rgba(1.0, 1.0, 1.0, alpha));
+        }
+        self.faded = faded;
     }
 
     /// Starts a shake on the node nearest to world position (x, y).

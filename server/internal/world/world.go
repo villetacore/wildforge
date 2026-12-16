@@ -10,6 +10,9 @@ import (
 	"github.com/villetacore/wildforge/server/internal/content"
 )
 
+// LayoutVersion changes when persistent surface coordinates are regenerated.
+const LayoutVersion = 2
+
 type Terrain uint8
 
 const (
@@ -75,14 +78,11 @@ func smoothstep(t float64) float64 {
 	return t * t * (3 - 2*t)
 }
 
-// RiverX is the river's centre column for a row. It meanders across the
-// map and runs calmly through the capital.
-func (w *World) RiverX(y int) float64 {
-	n := float64(w.Size)
-	c := n / 2
-	dy := float64(y) - c
-	calm := smoothstep((math.Abs(dy) - 30) / 40)
-	return c + 7 + 2*math.Sin(dy/14) + calm*(22*math.Sin(dy/57)+9*math.Sin(dy/23+1))
+// ridged noise in [0, 1]: sharp crests instead of round blobs.
+func ridged(x, y float64, seed uint32) float64 {
+	n := FBM(x, y, seed)
+	r := 1 - math.Abs(n*2-1)
+	return r * r
 }
 
 // Generate builds the continent from noise, carves the river, lays out towns
@@ -94,20 +94,17 @@ func Generate(seed uint32, pack *content.Pack) *World {
 		Size: n, Terrain: make([]Terrain, n*n), Nodes: make([]uint8, n*n), Charges: make([]int, n*n),
 		Zone: make([]uint8, n*n), pack: pack, seed: seed,
 	}
-	c := float64(n) / 2
 	scale := float64(n) / 256 // keep feature sizes similar for other map sizes
 	for y := 0; y < n; y++ {
 		for x := 0; x < n; x++ {
 			fx, fy := float64(x)/scale, float64(y)/scale
-			e := FBM(fx/48, fy/48, seed)
-			dx, dy := (float64(x)-c)/c, (float64(y)-c)/c
-			d := math.Sqrt(dx*dx + dy*dy)
-			e = e + 0.24 - math.Pow(d, 2.6)*0.62
+			field := landDistance(float64(x), float64(y), float64(n), seed)
+			rough := FBM(fx/36, fy/36, seed)
+			e := .32 + field*2.35 + (rough-.5)*.025
 			z := w.zoneAt(x, y)
 			w.Zone[y*n+x] = uint8(z)
 			moist := FBM(fx/32+500, fy/32+500, seed^0xBEEF)
 			rock := FBM(fx/16+900, fy/16+900, seed^0xC0DE)
-			special := FBM(float64(x)/9+300, float64(y)/9+300, seed^0xFACE)
 			t := Grass
 			switch {
 			case e < 0.32:
@@ -118,12 +115,13 @@ func Generate(seed uint32, pack *content.Pack) *World {
 					t = Rocky
 				}
 			default:
-				t = biomeTerrain(pack.Zones[z].Biome, e, moist, rock, special)
+				t = biomeTerrain(pack.Zones[z].Biome, e, moist, rock, float64(x), float64(y), seed)
 			}
 			w.Terrain[y*n+x] = t
 		}
 	}
-	w.carveRiver()
+	w.carveWaterways()
+	w.reserveSurfaceSlots()
 	w.placeTowns()
 	w.layRoads()
 	w.buildTowns()
@@ -138,86 +136,123 @@ func Generate(seed uint32, pack *content.Pack) *World {
 	return w
 }
 
-func biomeTerrain(biome string, e, moist, rock, special float64) Terrain {
+func biomeTerrain(biome string, e, moist, rock, x, y float64, seed uint32) Terrain {
+	crest := ridged(x/22, y/22, seed^0x81D6E)
 	switch biome {
 	case "forest":
-		if rock > 0.66 && e > 0.5 {
+		if crest > 0.72 {
 			return Rocky
 		}
-		if moist > 0.42 {
-			return Forest
+		if FBM(x/16, y/16, seed^0x61AD) > 0.7 {
+			return Grass
 		}
+		return Forest
 	case "snow":
-		if rock > 0.56 {
+		if crest > 0.48 {
 			return Rocky
 		}
 		return Snow
 	case "ash":
-		if special > 0.72 {
+		if lavaVein(x, y, seed) > 0.72 {
 			return Lava
 		}
-		if rock > 0.52 {
+		if crest > 0.6 || rock > 0.7 {
 			return Rocky
 		}
 		return Ash
 	case "swamp":
-		if special > 0.66 {
+		if waterway(x, y, seed) > 0.62 {
 			return Water
 		}
-		if moist > 0.6 {
+		if moist > 0.62 {
 			return Forest
 		}
 		return Swamp
 	case "desert":
-		if rock > 0.64 {
+		if crest > 0.78 {
 			return Rocky
 		}
-		if special > 0.8 {
-			return Grass // oasis
+		oasis := FBM(x/50, y/50, seed^0x0A51)
+		if oasis > 0.8 && FBM(x/12, y/12, seed^0x0A52) > 0.58 {
+			return Grass
 		}
 		return Sand
 	default: // meadow
-		if rock > 0.62 && e > 0.5 {
-			return Rocky
-		}
-		if moist > 0.6 {
+		grove := FBM(x/24+3*FBM(x/8, y/8, seed), y/24, seed^0x6907)
+		if grove > 0.66 {
 			return Forest
+		}
+		if crest > 0.82 && e > 0.5 {
+			return Rocky
 		}
 	}
 	return Grass
 }
 
-// zoneAt picks the nearest zone centre with a noisy distance so borders wiggle.
+// lavaVein is a few warped cracks, not scattered round pools.
+func lavaVein(x, y float64, seed uint32) float64 {
+	n := FBM(x/34, y/34, seed^0x1A7A)
+	d := math.Abs(math.Sin(x/21 + n*6 + 1.7*math.Sin(y/27)))
+	return 1 - smoothstep(d/0.07)
+}
+
+// waterway is a braided channel through the mire.
+func waterway(x, y float64, seed uint32) float64 {
+	n := FBM(x/40, y/40, seed^0x51A9)
+	d := math.Abs(math.Sin(y/26 + n*6.5 + math.Sin(x/18)))
+	return 1 - smoothstep(d/0.16)
+}
+
+// zoneAt follows the peninsulas: each realm hugs its own coast, and the
+// borders wander instead of sitting on smooth circles around the towns.
 func (w *World) zoneAt(x, y int) int {
 	n := float64(w.Size)
-	best, bestD := 0, math.MaxFloat64
+	fx := float64(x)/n + (FBM(float64(x)/70, float64(y)/70, w.seed^0xA11CE)-0.5)*0.06
+	fy := float64(y)/n + (FBM(float64(x)/70+30, float64(y)/70, w.seed^0xB0AD)-0.5)*0.06
+	heart := math.Hypot(fx-0.5, fy-0.5)
+	river := math.Abs(float64(x)-w.RiverX(y)) / n
+	best, bestS := 0, -1e9
 	for i, z := range w.pack.Zones {
-		d := math.Hypot(float64(x)-z.CX*n, float64(y)-z.CY*n)
-		d *= 0.8 + 0.4*FBM(float64(x)/70+float64(i)*13, float64(y)/70, w.seed^uint32(0x2077+i*31))
-		if z.Town.Style == "capital" {
-			d *= 0.85
+		d := math.Hypot(fx-z.CX, fy-z.CY)
+		score := -d * 1.2
+		switch z.Biome {
+		case "snow":
+			score += 0.34 * (1 - smoothstep((fy-0.02)/0.22))
+		case "forest":
+			score += 0.22 * (1 - smoothstep((fx-0.08)/0.3)) * (1 - smoothstep((fy-0.05)/0.4))
+		case "ash":
+			score += 0.32 * smoothstep((fx-0.62)/0.14)
+		case "swamp":
+			score += 0.26 * (1 - smoothstep(fx/0.42)) * smoothstep((fy-0.5)/0.14)
+		case "desert":
+			score += 0.28 * smoothstep((fy-0.6)/0.14) * smoothstep((fx-0.4)/0.18)
+		default:
+			score += 0.22 * (1 - smoothstep(river/0.05))
+			score += 0.2 * (1 - smoothstep(d/0.25))
 		}
-		if d < bestD {
-			best, bestD = i, d
+		if z.Town.Style == "capital" {
+			score += 0.75 * (1 - smoothstep(heart/0.16))
+		} else {
+			score -= 0.9 * (1 - smoothstep(heart/0.13))
+		}
+		score += (FBM(float64(x)/48+float64(i)*19, float64(y)/48, w.seed^uint32(0x2077+i*31)) - 0.5) * 0.14
+		if score > bestS {
+			best, bestS = i, score
 		}
 	}
 	return best
 }
 
-func (w *World) carveRiver() {
-	for y := 0; y < w.Size; y++ {
-		cx := w.RiverX(y)
-		half := 2.5 + 0.8*math.Sin(float64(y)/31)
-		for x := int(cx - half - 1); x <= int(cx+half+1); x++ {
-			if !w.InBounds(x, y) {
-				continue
-			}
-			d := math.Abs(float64(x) + 0.5 - cx)
-			i := w.Index(x, y)
-			if d < half {
-				w.Terrain[i] = Water
-			} else if d < half+1.2 && w.Terrain[i] != Water && w.pack.Zones[w.Zone[i]].Biome != "snow" {
-				w.Terrain[i] = Sand
+// Keep the off-map dungeon rectangles and a ring of sea outside the surface
+// routes even when the new coastline approaches one of the map edges.
+func (w *World) reserveSurfaceSlots() {
+	for _, slot := range w.Slots() {
+		if slot.Size == 0 {
+			continue
+		}
+		for y := slot.Y - 3; y < slot.Y+slot.Size+3; y++ {
+			for x := slot.X - 3; x < slot.X+slot.Size+3; x++ {
+				w.set(x, y, Water)
 			}
 		}
 	}
@@ -277,45 +312,6 @@ func (w *World) TownAt(x, y float64) (int, bool) {
 		}
 	}
 	return -1, false
-}
-
-// layRoads connects the capital to every other town. Roads cross water on
-// bridges.
-func (w *World) layRoads() {
-	cap := w.Towns[0]
-	for _, t := range w.Towns[1:] {
-		w.road(cap.X, cap.Y, t.X, t.Y, 2)
-	}
-	// The capital's main cross streets run to the map edge so the realm feels connected.
-	c := w.Size / 2
-	for i := 0; i < w.Size; i++ {
-		for off := 0; off < 2; off++ {
-			for _, p := range [][2]int{{i, c + off}, {c + off, i}} {
-				idx := w.Index(p[0], p[1])
-				if math.Hypot(float64(p[0]-c), float64(p[1]-c)) > 60 {
-					continue
-				}
-				if w.Terrain[idx] == Water {
-					if w.nearLand(p[0], p[1]) {
-						w.Terrain[idx] = Bridge
-					}
-				} else if w.Terrain[idx] != Lava && w.Terrain[idx] != Bridge {
-					w.Terrain[idx] = Road
-				}
-			}
-		}
-	}
-}
-
-func (w *World) nearLand(x, y int) bool {
-	for d := 1; d < 9; d++ {
-		for _, o := range [][2]int{{d, 0}, {-d, 0}, {0, d}, {0, -d}} {
-			if w.InBounds(x+o[0], y+o[1]) && w.Terrain[w.Index(x+o[0], y+o[1])] != Water {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func (w *World) road(ax, ay, bx, by float64, width int) {
@@ -508,6 +504,34 @@ func (w *World) Depleted() []int {
 	return out
 }
 
+// landform is a low skyline. A metre of height is a full tile, and the
+// isometric camera shows that rise almost unforeshortened, so the old
+// tens-of-metres ridges folded the ground and cut sprites in half.
+func landform(x, y float64, biome string, seed uint32) float64 {
+	n := FBM(x/38, y/38, seed+812)
+	crest := ridged(x/27, y/27, seed+77)
+	switch biome {
+	case "snow":
+		return crest*6 + n*1.1
+	case "forest":
+		fold := math.Abs(math.Sin(x/16 + (n-0.5)*5.5 + math.Sin(y/23)))
+		return fold*2.4 + crest*1.1
+	case "desert":
+		wind := x*0.35 + y*0.94
+		dune := math.Pow(math.Abs(math.Sin(wind/7+(n-0.5)*2.4)), 1.35)
+		mesa := smoothstep((crest - 0.7) / 0.14)
+		return dune*1.8 + mesa*2.2
+	case "ash":
+		step := math.Floor(n*5) / 5
+		trench := math.Exp(-math.Pow(math.Sin(x/29+y/18), 2) / 0.04)
+		return math.Max(0, step*3.2+crest*0.5-trench*1.6)
+	case "swamp":
+		return n * 0.35
+	default:
+		return n*1.4 + crest*0.7
+	}
+}
+
 func (w *World) generateHeights(seed uint32) {
 	w.Heights = make([]float64, (w.Size+1)*(w.Size+1))
 	var castle *Structure
@@ -534,15 +558,7 @@ func (w *World) generateHeights(seed uint32) {
 			}
 			if !wet {
 				biome := w.pack.Zones[w.Zone[w.Index(min(x, w.Size-1), min(y, w.Size-1))]].Biome
-				amp := map[string]float64{"snow": 22, "ash": 13, "swamp": 2, "desert": 6, "forest": 12}[biome]
-				if amp == 0 {
-					amp = 10
-				}
-				base := math.Max(0, FBM(float64(x)/35, float64(y)/35, seed+812)-.25)
-				if biome == "desert" {
-					base += 0.12 * (math.Sin(float64(x)/6+FBM(float64(x)/20, float64(y)/20, seed)*6) + 1)
-				}
-				h = base * amp
+				h = landform(float64(x), float64(y), biome, seed)
 				for _, t := range w.Towns {
 					d := math.Hypot(float64(x)-t.X, float64(y)-t.Y)
 					h *= smoothstep((d - t.R - 2) / 14)
@@ -550,7 +566,7 @@ func (w *World) generateHeights(seed uint32) {
 				if castle != nil {
 					cx, cy := float64(castle.X)+float64(castle.W)/2, float64(castle.Y)+float64(castle.H)/2
 					d := math.Hypot(float64(x)-cx, float64(y)-cy)
-					h = math.Max(h, 3.5*(1-smoothstep((d-float64(castle.W)/2)/7)))
+					h = math.Max(h, 1.8*(1-smoothstep((d-float64(castle.W)/2)/7)))
 				}
 			}
 			if w.Underground(float64(x), float64(y)) {

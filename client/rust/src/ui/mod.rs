@@ -16,8 +16,9 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use godot::classes::control::FocusMode;
-use godot::classes::{Button, Label, LineEdit, PanelContainer, ProgressBar, StyleBoxFlat};
+use godot::builtin::Side;
+use godot::classes::control::{FocusMode, LayoutPreset};
+use godot::classes::{Button, Control, Label, LineEdit, PanelContainer, ProgressBar, StyleBoxFlat};
 use godot::prelude::*;
 
 pub enum UiEvent {
@@ -26,10 +27,13 @@ pub enum UiEvent {
     Chat(String),
     UseItem(i64),
     DropItem(i64),
+    Swap(i64, i64),
     Unequip(String),
     Craft(String),
     CraftSelected,
     ToggleCrafting,
+    ToggleInventory,
+    ToggleMap,
     Cast(usize),
     Menu(&'static str),
     DialogOption(String),
@@ -55,28 +59,34 @@ pub const SCREEN_H: f32 = 720.0;
 
 pub fn panel(pos: Vector2, size: Vector2, alpha: f32) -> Gd<PanelContainer> {
     let mut p = PanelContainer::new_alloc();
-    let mut style = StyleBoxFlat::new_gd();
-    style.set_bg_color(Color::from_rgba(0.07, 0.055, 0.045, alpha));
-    style.set_corner_radius_all(6);
-    style.set_content_margin_all(10.0);
-    style.set_border_width_all(2);
-    style.set_border_color(Color::from_rgba(0.73, 0.54, 0.29, 0.9));
-    style.set_shadow_color(Color::from_rgba(0.0, 0.0, 0.0, 0.45));
-    style.set_shadow_size(6);
-    p.add_theme_stylebox_override("panel", &style);
+    p.add_theme_stylebox_override("panel", &theme::plate(alpha));
     p.set_theme(&theme::theme());
     p.set_position(pos);
     p.set_size(size);
     p
 }
 
+/// Pins a control to a screen edge. Offsets are distances from that anchor,
+/// so a top-right panel stays in the corner when the window grows.
+pub fn pin(
+    node: &mut Gd<Control>,
+    preset: LayoutPreset,
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+) {
+    node.set_anchors_preset(preset);
+    node.set_offset(Side::LEFT, left);
+    node.set_offset(Side::TOP, top);
+    node.set_offset(Side::RIGHT, right);
+    node.set_offset(Side::BOTTOM, bottom);
+}
+
 pub fn label(text: &str, size: i32) -> Gd<Label> {
     let mut l = Label::new_alloc();
     l.set_text(&crate::i18n::tr(text));
     l.add_theme_font_size_override("font_size", size);
-    if size >= 16 {
-        l.add_theme_color_override("font_color", Color::from_rgb(0.99, 0.84, 0.52));
-    }
     l
 }
 

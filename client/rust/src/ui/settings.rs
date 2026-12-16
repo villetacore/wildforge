@@ -2,7 +2,7 @@
 
 use godot::classes::control::SizeFlags;
 use godot::classes::{
-    CanvasLayer, CheckBox, HBoxContainer, HSlider, OptionButton, PanelContainer, VBoxContainer,
+    CanvasLayer, CheckBox, HBoxContainer, OptionButton, PanelContainer, VBoxContainer,
 };
 use godot::prelude::*;
 
@@ -13,8 +13,6 @@ use crate::settings::Settings;
 pub struct SettingsPanel {
     pub root: Gd<PanelContainer>,
     lang: Gd<OptionButton>,
-    sensitivity: Gd<HSlider>,
-    invert: Gd<CheckBox>,
     grading: Gd<CheckBox>,
     fullscreen: Gd<CheckBox>,
 }
@@ -51,19 +49,8 @@ impl SettingsPanel {
         }
         v.add_child(&lang);
 
-        v.add_child(&label("Mouse sensitivity", 14));
-        let mut sensitivity = HSlider::new_alloc();
-        sensitivity.set_min(0.2);
-        sensitivity.set_max(3.0);
-        sensitivity.set_step(0.05);
-        sensitivity.set_value(s.sensitivity as f64);
-        sensitivity.set_h_size_flags(SizeFlags::EXPAND_FILL);
-        v.add_child(&sensitivity);
-
-        let invert = check("Invert camera Y", s.invert_y);
         let grading = check("Cinematic colour grading", s.grading);
         let fullscreen = check("Fullscreen", s.fullscreen);
-        v.add_child(&invert);
         v.add_child(&grading);
         v.add_child(&fullscreen);
 
@@ -93,8 +80,6 @@ impl SettingsPanel {
         SettingsPanel {
             root,
             lang,
-            sensitivity,
-            invert,
             grading,
             fullscreen,
         }
@@ -105,8 +90,6 @@ impl SettingsPanel {
         let mut s = base.clone();
         let i = self.lang.get_selected().max(0) as usize;
         s.lang = LANGUAGES.get(i).map(|l| l.0).unwrap_or("en").to_string();
-        s.sensitivity = self.sensitivity.get_value() as f32;
-        s.invert_y = self.invert.is_pressed();
         s.grading = self.grading.is_pressed();
         s.fullscreen = self.fullscreen.is_pressed();
         s

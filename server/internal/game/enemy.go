@@ -50,6 +50,7 @@ type Enemy struct {
 	QuestOwner    int64
 	QuestKey      string
 
+	AimYaw   float64
 	Windup   float64 // telegraphed attack in progress
 	StaggerT float64
 	Riposte  bool // staggered by a parry: the next hit is a riposte
@@ -383,6 +384,7 @@ func (g *Game) enemyEngage(e *Enemy, tx, ty, speed float64, m statusMods, hit fu
 	if d <= reach && clear && e.AttackCD <= 0 {
 		e.AttackCD = (1.1 + 0.4*b2f(ranged)) / e.AtkSpeed
 		e.Windup = (0.55 - 0.15*b2f(ranged)) / math.Sqrt(e.AtkSpeed)
+		e.AimYaw = math.Atan2(tx-e.X, ty-e.Y)
 		e.anim("windup")
 	}
 }

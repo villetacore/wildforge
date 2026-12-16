@@ -1,22 +1,22 @@
 //! In-game HUD: character frame, target frame, minimap and world map, spell
 //! bar, item bar, inventory with equipment, and chat.
 
-use godot::classes::control::{FocusMode, MouseFilter, SizeFlags};
+use godot::classes::control::{FocusMode, LayoutPreset, MouseFilter, SizeFlags};
 use godot::classes::text_server::AutowrapMode;
 use godot::classes::texture_rect::ExpandMode;
 use godot::classes::{
     Button, CanvasLayer, ColorRect, Control, HBoxContainer, ImageTexture, Label, LineEdit,
-    PanelContainer, ProgressBar, RichTextLabel, StyleBoxFlat, TextureRect, VBoxContainer,
+    PanelContainer, ProgressBar, RichTextLabel, TextureRect, VBoxContainer,
 };
 use godot::prelude::*;
 
-use super::{bar, button, label, line_edit, panel, push, UiEvent, UiQueue, SCREEN_H, SCREEN_W};
+use super::{bar, button, label, line_edit, panel, pin, push, UiEvent, UiQueue};
 use crate::content::{parse_color, ContentLibrary};
 use crate::i18n::tr;
 use crate::net::protocol::Mark;
 use crate::session::Session;
 
-const MINIMAP: f32 = 190.0;
+const MINIMAP: f32 = 168.0;
 const MINIMAP_SPAN: f32 = 140.0; // tiles shown across the minimap
 const BIGMAP: f32 = 600.0;
 const SPELL_KEYS: [&str; 6] = ["R", "F", "G", "T", "Z", "X"];
@@ -31,8 +31,7 @@ pub struct Hud {
     stamina: Gd<ProgressBar>,
     combo: Gd<Label>,
     xp: Gd<ProgressBar>,
-    mood: Gd<ProgressBar>,
-    stats: Gd<Label>,
+    points: Gd<Label>,
     statuses: Gd<RichTextLabel>,
     zone: Gd<Label>,
     clock: Gd<Label>,
@@ -58,6 +57,7 @@ pub struct Hud {
     shown_version: u64,
     chat_log: Gd<RichTextLabel>,
     pub chat_input: Gd<LineEdit>,
+    interact: Gd<Label>,
 }
 
 fn small_bar(color: Color, h: f32) -> Gd<ProgressBar> {
@@ -70,56 +70,53 @@ impl Hud {
     pub fn build(q: &UiQueue, minimap_tex: Option<Gd<ImageTexture>>) -> Hud {
         let mut layer = CanvasLayer::new_alloc();
 
-        // Character frame, top left.
-        let mut p = panel(Vector2::new(10.0, 10.0), Vector2::new(320.0, 0.0), 0.8);
+        // Character plate, top left: who you are, then the three resources.
+        let mut p = panel(Vector2::new(12.0, 12.0), Vector2::new(268.0, 0.0), 0.78);
         let mut v = VBoxContainer::new_alloc();
-        v.add_theme_constant_override("separation", 2);
-        let name = label("", 18);
-        let hp_label = label("", 12);
-        let hp = small_bar(Color::from_rgb(0.82, 0.18, 0.18), 16.0);
-        let mana_label = label("", 12);
-        let mana = small_bar(Color::from_rgb(0.22, 0.42, 0.9), 12.0);
-        let stamina = small_bar(Color::from_rgb(0.86, 0.74, 0.28), 8.0);
-        let xp = small_bar(Color::from_rgb(0.6, 0.38, 0.9), 6.0);
-        let mood = small_bar(Color::from_rgb(1.0, 0.55, 0.75), 5.0);
-        let mut stats = label("", 12);
-        stats.set_autowrap_mode(AutowrapMode::WORD);
+        v.add_theme_constant_override("separation", 3);
+        let mut name = label("", 16);
+        name.set_autowrap_mode(AutowrapMode::WORD);
+        let mut zone = label("", 12);
+        zone.set_modulate(Color::from_rgba(1.0, 1.0, 1.0, 0.62));
+        zone.set_autowrap_mode(AutowrapMode::WORD);
+        let hp_label = meter_readout();
+        let mut hp = small_bar(Color::from_rgb(0.75, 0.22, 0.2), 14.0);
+        hp.set_tooltip_text(&tr("Health"));
+        let mana_label = meter_readout();
+        let mut mana = small_bar(Color::from_rgb(0.25, 0.42, 0.78), 10.0);
+        mana.set_tooltip_text(&tr("Mana"));
+        let mut stamina = small_bar(Color::from_rgb(0.78, 0.64, 0.28), 6.0);
+        stamina.set_tooltip_text(&tr("Stamina"));
+        let xp = small_bar(Color::from_rgb(0.55, 0.42, 0.78), 3.0);
+        let mut points = label("", 12);
+        points.set_modulate(Color::from_rgba(0.95, 0.82, 0.45, 0.95));
+        points.set_visible(false);
         let mut statuses = RichTextLabel::new_alloc();
         statuses.set_use_bbcode(true);
         statuses.set_fit_content(true);
         statuses.set_scroll_active(false);
-        statuses.add_theme_font_size_override("normal_font_size", 11);
+        statuses.add_theme_font_size_override("normal_font_size", 12);
         statuses.set_mouse_filter(MouseFilter::IGNORE);
-        for c in [
-            name.clone().upcast::<Control>(),
-            hp_label.clone().upcast(),
-            hp.clone().upcast(),
-            mana_label.clone().upcast(),
-            mana.clone().upcast(),
-            stamina.clone().upcast(),
-            xp.clone().upcast(),
-            mood.clone().upcast(),
-            stats.clone().upcast(),
-            statuses.clone().upcast(),
-        ] {
-            v.add_child(&c);
-        }
+        v.add_child(&name);
+        v.add_child(&zone);
+        v.add_child(&meter_row(hp.clone(), hp_label.clone()));
+        v.add_child(&meter_row(mana.clone(), mana_label.clone()));
+        v.add_child(&stamina);
+        v.add_child(&xp);
+        v.add_child(&points);
+        v.add_child(&statuses);
         p.add_child(&v);
         layer.add_child(&p);
 
-        // Zone name and target frame, top centre.
-        let mut zone = label("", 20);
-        zone.set_horizontal_alignment(godot::global::HorizontalAlignment::CENTER);
-        zone.set_position(Vector2::new(SCREEN_W / 2.0 - 250.0, 8.0));
-        zone.set_size(Vector2::new(500.0, 28.0));
-        zone.add_theme_constant_override("outline_size", 6);
-        zone.add_theme_color_override("font_outline_color", Color::from_rgb(0.0, 0.0, 0.0));
-        zone.set_mouse_filter(MouseFilter::IGNORE);
-        layer.add_child(&zone);
-        let mut target_panel = panel(
-            Vector2::new(SCREEN_W / 2.0 - 160.0, 40.0),
-            Vector2::new(320.0, 0.0),
-            0.8,
+        // Target frame, top centre. Hidden until something is selected.
+        let mut target_panel = panel(Vector2::ZERO, Vector2::ZERO, 0.78);
+        pin(
+            &mut target_panel.clone().upcast(),
+            LayoutPreset::CENTER_TOP,
+            -150.0,
+            12.0,
+            150.0,
+            78.0,
         );
         let mut tv = VBoxContainer::new_alloc();
         let mut target_name = label("", 14);
@@ -131,19 +128,16 @@ impl Hud {
         target_panel.set_visible(false);
         layer.add_child(&target_panel);
 
-        // Minimap, top right.
-        let mut mm_panel = panel(
-            Vector2::new(SCREEN_W - MINIMAP - 22.0, 10.0),
-            Vector2::new(MINIMAP + 12.0, MINIMAP + 12.0),
-            0.75,
+        // Minimap, top right. Square: the map itself is square.
+        let mut mm_panel = panel(Vector2::ZERO, Vector2::ZERO, 0.78);
+        pin(
+            &mut mm_panel.clone().upcast(),
+            LayoutPreset::TOP_RIGHT,
+            -MINIMAP - 28.0,
+            12.0,
+            -12.0,
+            12.0 + MINIMAP + 40.0,
         );
-        let mut mm_style = StyleBoxFlat::new_gd();
-        mm_style.set_bg_color(Color::from_rgba(0.0, 0.0, 0.0, 0.6));
-        mm_style.set_content_margin_all(6.0);
-        mm_style.set_corner_radius_all(MINIMAP as i32 / 2 + 6);
-        mm_style.set_border_width_all(3);
-        mm_style.set_border_color(Color::from_rgb(0.67, 0.49, 0.26));
-        mm_panel.add_theme_stylebox_override("panel", &mm_style);
         let mut clip = Control::new_alloc();
         clip.set_custom_minimum_size(Vector2::new(MINIMAP, MINIMAP));
         clip.set_clip_contents(true);
@@ -159,22 +153,25 @@ impl Hud {
         marker.set_size(Vector2::new(7.0, 7.0));
         marker.set_position(Vector2::new(MINIMAP / 2.0 - 3.5, MINIMAP / 2.0 - 3.5));
         clip.add_child(&marker);
-        mm_panel.add_child(&clip);
-        layer.add_child(&mm_panel);
+        let mut map_col = VBoxContainer::new_alloc();
+        map_col.add_theme_constant_override("separation", 2);
+        map_col.add_child(&clip);
         let mut clock = label("", 12);
-        clock.set_position(Vector2::new(SCREEN_W - MINIMAP - 18.0, MINIMAP + 26.0));
-        clock.set_size(Vector2::new(MINIMAP, 18.0));
         clock.set_horizontal_alignment(godot::global::HorizontalAlignment::CENTER);
-        layer.add_child(&clock);
+        map_col.add_child(&clock);
+        mm_panel.add_child(&map_col);
+        layer.add_child(&mm_panel);
 
-        // World map (M).
-        let mut bigmap = panel(
-            Vector2::new(
-                SCREEN_W / 2.0 - BIGMAP / 2.0 - 8.0,
-                SCREEN_H / 2.0 - BIGMAP / 2.0 - 8.0,
-            ),
-            Vector2::new(BIGMAP + 16.0, BIGMAP + 16.0),
-            0.95,
+        // World map (M), centred.
+        let mut bigmap = panel(Vector2::ZERO, Vector2::ZERO, 0.94);
+        let map_half = (BIGMAP + 16.0) / 2.0;
+        pin(
+            &mut bigmap.clone().upcast(),
+            LayoutPreset::CENTER,
+            -map_half,
+            -map_half,
+            map_half,
+            map_half,
         );
         let mut big_inner = Control::new_alloc();
         big_inner.set_custom_minimum_size(Vector2::new(BIGMAP, BIGMAP));
@@ -193,73 +190,134 @@ impl Hud {
         bigmap.set_visible(false);
         layer.add_child(&bigmap);
 
-        // Quest tracker under the minimap.
+        // Quests sit under the minimap, in the same column.
         let mut tracker = RichTextLabel::new_alloc();
         tracker.set_use_bbcode(true);
-        tracker.set_fit_content(true);
-        tracker.set_position(Vector2::new(SCREEN_W - 312.0, MINIMAP + 50.0));
-        tracker.set_size(Vector2::new(300.0, 0.0));
-        tracker.add_theme_font_size_override("normal_font_size", 12);
+        tracker.set_scroll_active(false);
+        tracker.add_theme_font_size_override("normal_font_size", 13);
         tracker.add_theme_font_size_override("bold_font_size", 13);
-        tracker.add_theme_constant_override("outline_size", 5);
+        tracker.add_theme_constant_override("outline_size", 4);
         tracker
-            .add_theme_color_override("font_outline_color", Color::from_rgba(0.0, 0.0, 0.0, 0.9));
+            .add_theme_color_override("font_outline_color", Color::from_rgba(0.0, 0.0, 0.0, 0.8));
         tracker.set_mouse_filter(MouseFilter::IGNORE);
         tracker.set_focus_mode(FocusMode::NONE);
+        pin(
+            &mut tracker.clone().upcast(),
+            LayoutPreset::TOP_RIGHT,
+            -260.0,
+            MINIMAP + 56.0,
+            -14.0,
+            MINIMAP + 250.0,
+        );
         layer.add_child(&tracker);
 
-        // World event banner, left of the minimap.
-        let mut event = label("", 15);
-        event.set_position(Vector2::new(SCREEN_W - MINIMAP - 372.0, 14.0));
-        event.set_size(Vector2::new(340.0, 40.0));
+        // A world event, just left of the minimap, one line.
+        let mut event = label("", 14);
         event.set_horizontal_alignment(godot::global::HorizontalAlignment::RIGHT);
-        event.set_autowrap_mode(godot::classes::text_server::AutowrapMode::WORD);
-        event.add_theme_constant_override("outline_size", 7);
-        event.add_theme_color_override("font_outline_color", Color::from_rgb(0.0, 0.0, 0.0));
-        event.add_theme_color_override("font_color", Color::from_rgb(1.0, 0.45, 0.35));
+        event.add_theme_constant_override("outline_size", 4);
+        event.add_theme_color_override("font_outline_color", Color::from_rgba(0.0, 0.0, 0.0, 0.85));
+        event.add_theme_color_override("font_color", Color::from_rgb(0.95, 0.55, 0.42));
         event.set_mouse_filter(MouseFilter::IGNORE);
+        pin(
+            &mut event.clone().upcast(),
+            LayoutPreset::TOP_RIGHT,
+            -MINIMAP - 280.0,
+            16.0,
+            -MINIMAP - 36.0,
+            40.0,
+        );
         layer.add_child(&event);
 
         // The bag (I): grid inventory with icons and the equipment paper-doll.
         let bag = super::bag::Bag::build(&mut layer, q, 36);
 
-        // Combo counter, right of centre.
-        let mut combo = label("", 34);
-        combo.set_position(Vector2::new(SCREEN_W / 2.0 + 120.0, SCREEN_H / 2.0 - 60.0));
-        combo.add_theme_constant_override("outline_size", 8);
-        combo.add_theme_color_override("font_outline_color", Color::from_rgb(0.0, 0.0, 0.0));
+        // Combo count, just above the action bar. Empty unless a chain is going.
+        let mut combo = label("", 18);
+        combo.set_horizontal_alignment(godot::global::HorizontalAlignment::CENTER);
+        combo.add_theme_constant_override("outline_size", 4);
+        combo.add_theme_color_override("font_outline_color", Color::from_rgba(0.0, 0.0, 0.0, 0.85));
         combo.set_mouse_filter(MouseFilter::IGNORE);
+        pin(
+            &mut combo.clone().upcast(),
+            LayoutPreset::CENTER_BOTTOM,
+            -40.0,
+            -132.0,
+            40.0,
+            -108.0,
+        );
         layer.add_child(&combo);
 
-        // Chat, bottom left.
-        let mut cp = panel(
-            Vector2::new(10.0, SCREEN_H - 230.0),
-            Vector2::new(420.0, 220.0),
-            0.6,
+        // Shown only while something in front of you can be used with E.
+        let mut interact = label("", 16);
+        interact.set_horizontal_alignment(godot::global::HorizontalAlignment::CENTER);
+        interact.add_theme_constant_override("outline_size", 4);
+        interact
+            .add_theme_color_override("font_outline_color", Color::from_rgba(0.0, 0.0, 0.0, 0.85));
+        interact.set_mouse_filter(MouseFilter::IGNORE);
+        pin(
+            &mut interact.clone().upcast(),
+            LayoutPreset::CENTER_BOTTOM,
+            -180.0,
+            -168.0,
+            180.0,
+            -140.0,
         );
-        let mut cv = VBoxContainer::new_alloc();
+        layer.add_child(&interact);
+
+        // Chat is text over the world. The input line appears only while typing.
         let mut chat_log = RichTextLabel::new_alloc();
         chat_log.set_use_bbcode(true);
         chat_log.set_scroll_follow(true);
-        chat_log.set_v_size_flags(SizeFlags::EXPAND_FILL);
-        chat_log.add_theme_font_size_override("normal_font_size", 12);
+        chat_log.add_theme_font_size_override("normal_font_size", 13);
+        chat_log.add_theme_constant_override("outline_size", 4);
+        chat_log
+            .add_theme_color_override("font_outline_color", Color::from_rgba(0.0, 0.0, 0.0, 0.85));
         chat_log.set_focus_mode(FocusMode::NONE);
-        cv.add_child(&chat_log);
-        let chat_input = line_edit("Enter to chat  (/who /stats /help /stuck)", "");
-        cv.add_child(&chat_input);
-        cp.add_child(&cv);
-        layer.add_child(&cp);
+        chat_log.set_mouse_filter(MouseFilter::IGNORE);
+        pin(
+            &mut chat_log.clone().upcast(),
+            LayoutPreset::BOTTOM_LEFT,
+            14.0,
+            -156.0,
+            400.0,
+            -44.0,
+        );
+        layer.add_child(&chat_log);
+        let mut chat_input = line_edit("Message", "");
+        chat_input.set_tooltip_text("/who   /stats   /help   /stuck");
+        chat_input.set_visible(false);
+        pin(
+            &mut chat_input.clone().upcast(),
+            LayoutPreset::BOTTOM_LEFT,
+            14.0,
+            -40.0,
+            400.0,
+            -8.0,
+        );
+        layer.add_child(&chat_input);
 
-        // Action bars, bottom centre: spells above items.
-        let mut bars = panel(Vector2::new(442.0, SCREEN_H - 118.0), Vector2::ZERO, 0.88);
+        // Spells, then the nine item keys, centred on the bottom edge.
+        let mut bars = panel(Vector2::ZERO, Vector2::ZERO, 0.82);
+        pin(
+            &mut bars.clone().upcast(),
+            LayoutPreset::CENTER_BOTTOM,
+            -330.0,
+            -104.0,
+            330.0,
+            -8.0,
+        );
         let mut bv = VBoxContainer::new_alloc();
+        bv.add_theme_constant_override("separation", 4);
         let mut spell_row = HBoxContainer::new_alloc();
+        spell_row.set_alignment(godot::classes::box_container::AlignmentMode::CENTER);
+        spell_row.add_theme_constant_override("separation", 4);
         let mut spell_buttons = Vec::new();
         for i in 0..6 {
             let mut b = button(SPELL_KEYS[i]);
-            b.set_custom_minimum_size(Vector2::new(88.0, 40.0));
-            b.add_theme_font_size_override("font_size", 11);
+            b.set_custom_minimum_size(Vector2::new(100.0, 32.0));
+            b.add_theme_font_size_override("font_size", 12);
             b.set_clip_text(true);
+            b.set_text_alignment(godot::global::HorizontalAlignment::LEFT);
             let qc = q.clone();
             b.signals()
                 .pressed()
@@ -269,13 +327,15 @@ impl Hud {
         }
         bv.add_child(&spell_row);
         let mut row = HBoxContainer::new_alloc();
+        row.set_alignment(godot::classes::box_container::AlignmentMode::CENTER);
+        row.add_theme_constant_override("separation", 4);
         let mut slots = Vec::new();
         for i in 0..9 {
             let mut slot = button(&(i + 1).to_string());
-            slot.set_custom_minimum_size(Vector2::new(56.0, 36.0));
-            slot.add_theme_constant_override("icon_max_width", 30);
+            slot.set_custom_minimum_size(Vector2::new(44.0, 36.0));
+            slot.add_theme_font_size_override("font_size", 11);
+            slot.add_theme_constant_override("icon_max_width", 26);
             slot.set_icon_alignment(godot::global::HorizontalAlignment::CENTER);
-            slot.set_disabled(true);
             let qc = q.clone();
             slot.signals()
                 .pressed()
@@ -286,12 +346,10 @@ impl Hud {
         bv.add_child(&row);
         bars.add_child(&bv);
         layer.add_child(&bars);
-
-        let mut help = label("LMB light · RMB heavy · Q block/parry · Alt dodge · Space jump · Shift sprint · Tab lock · R F G T Z X spells · E interact · V potion · Ctrl cursor · I bag · M map", 11);
-        help.set_modulate(Color::from_rgba(1.0, 1.0, 1.0, 0.7));
-        help.set_position(Vector2::new(442.0, SCREEN_H - 20.0));
-        help.set_mouse_filter(MouseFilter::IGNORE);
-        layer.add_child(&help);
+        // The bag opens over the corner widgets, so it has to be drawn last.
+        let bag_node = bag.root.clone().upcast::<Node>();
+        let last = layer.get_child_count() - 1;
+        layer.move_child(&bag_node, last);
 
         let qc = q.clone();
         chat_input
@@ -309,8 +367,7 @@ impl Hud {
             stamina,
             combo,
             xp,
-            mood,
-            stats,
+            points,
             statuses,
             zone,
             clock,
@@ -336,6 +393,7 @@ impl Hud {
             shown_version: u64::MAX,
             chat_log,
             chat_input,
+            interact,
         }
     }
 
@@ -345,6 +403,23 @@ impl Hud {
 
     pub fn chat_focused(&self) -> bool {
         self.chat_input.has_focus()
+    }
+
+    /// Shows the chat line and focuses it. Enter does this.
+    pub fn open_chat(&mut self) {
+        self.chat_input.set_visible(true);
+        self.chat_input.grab_focus();
+    }
+
+    /// Hides the chat line. The draft stays for the next time it opens.
+    pub fn dismiss_chat(&mut self) {
+        self.chat_input.release_focus();
+        self.chat_input.set_visible(false);
+    }
+
+    pub fn finish_chat(&mut self) {
+        self.chat_input.clear();
+        self.dismiss_chat();
     }
 
     /// Windows that need a free mouse cursor.
@@ -485,19 +560,9 @@ impl Hud {
         let you = &s.you;
         match you.events.first() {
             Some(e) => {
-                let icon = match e.kind.as_str() {
-                    "bloodmoon" => "☾",
-                    "goblin" => "$",
-                    "rift" => "◎",
-                    _ => "⚔",
-                };
                 let t = e.t.max(0.0) as i32;
-                self.event.set_text(&format!(
-                    "{icon} {}  ·  {}:{:02}",
-                    tr(&e.name),
-                    t / 60,
-                    t % 60
-                ));
+                self.event
+                    .set_text(&format!("{}  {}:{:02}", tr(&e.name), t / 60, t % 60));
             }
             None => self.event.set_text(""),
         }
@@ -514,24 +579,19 @@ impl Hud {
                 format!("  [color=#ffffff]{}[/color]", q.progress)
             };
             text.push_str(&format!(
-                "[b][color={color}]{}{}[/color][/b]\n[color=#e8e0d0]• {}[/color]{progress}\n",
-                if q.story { "◆ " } else { "" },
+                "[b][color={color}]{}[/color][/b]\n[color=#d9d3c7]{}[/color]{progress}\n",
                 bb(&tr(&q.title)),
                 bb(&tr(&q.step))
             ));
         }
         if you.quests.len() > 5 {
-            text.push_str(&format!(
-                "[color=#a09880]+{} {}[/color]",
-                you.quests.len() - 5,
-                tr("more in the journal (L)")
-            ));
+            text.push_str(&format!("[color=#a09880]+{}[/color]", you.quests.len() - 5));
         }
         self.tracker.set_text(&text);
     }
 
     /// Refreshes all widgets from the latest server state.
-    pub fn update(&mut self, s: &Session, lib: &ContentLibrary, yaw: f32) {
+    pub fn update(&mut self, s: &Session, lib: &ContentLibrary, yaw: f32, talking: bool) {
         let you = &s.you;
         let title = if you.title.is_empty() {
             String::new()
@@ -539,69 +599,50 @@ impl Hud {
             format!("  <{}>", you.title)
         };
         self.name.set_text(&format!(
-            "{}  ·  {} {}{}",
+            "{}   {} {}{}",
             s.my_name,
             tr("Level"),
             you.level,
             title
         ));
-        self.hp_label
-            .set_text(&format!("{} {} / {}", tr("Health"), you.hp, you.max_hp));
+        self.hp_label.set_text(&format!(
+            "{} / {}",
+            you.hp.round() as i32,
+            you.max_hp.round() as i32
+        ));
         self.hp.set_max(you.max_hp.max(1.0) as f64);
         self.hp.set_value(you.hp as f64);
         self.mana_label.set_text(&format!(
-            "{} {} / {}   ·   {} {} / {}",
-            tr("Mana"),
-            you.mana,
-            you.max_mana,
-            tr("XP"),
-            you.xp,
-            you.xp_next
+            "{} / {}",
+            you.mana.round() as i32,
+            you.max_mana.round() as i32
         ));
         self.mana.set_max(you.max_mana.max(1.0) as f64);
         self.mana.set_value(you.mana as f64);
         self.stamina.set_max(you.max_stamina.max(1.0) as f64);
         self.stamina.set_value(you.stamina.max(0.0) as f64);
         self.combo.set_text(&if you.combo >= 2 {
-            format!("{} {}", you.combo, tr("HIT COMBO"))
+            format!("×{}", you.combo)
         } else {
             String::new()
         });
         self.xp.set_max(you.xp_next.max(1) as f64);
         self.xp.set_value(you.xp as f64);
-        self.mood.set_max(100.0);
-        self.mood.set_value(you.mood as f64);
-        let points = if you.stat_points + you.perk_points > 0 {
-            format!(
-                "\n★ {} {}{} {}",
-                you.stat_points,
-                tr("attribute / "),
-                you.perk_points,
-                tr("perk points — press K")
-            )
-        } else {
+        self.xp
+            .set_tooltip_text(&format!("{} {} / {}", tr("XP"), you.xp, you.xp_next));
+        let mut spend = Vec::new();
+        if you.stat_points > 0 {
+            spend.push(format!("{} {}", you.stat_points, tr("attribute points")));
+        }
+        if you.perk_points > 0 {
+            spend.push(format!("{} {}", you.perk_points, tr("perk points")));
+        }
+        self.points.set_visible(!spend.is_empty());
+        self.points.set_text(&if spend.is_empty() {
             String::new()
-        };
-        self.stats.set_text(&format!(
-            "{} {}  {} {}  {} {}  {} {}%  {} {}\n{} {}  {} {}  {} {}{}",
-            tr("ATK"),
-            you.attack,
-            tr("DEF"),
-            you.defense,
-            tr("SP"),
-            you.sp,
-            tr("Crit"),
-            you.crit,
-            tr("Mood"),
-            you.mood as i32,
-            tr("Gold"),
-            you.gold,
-            tr("Kills"),
-            you.kills,
-            tr("Online"),
-            you.online,
-            points
-        ));
+        } else {
+            format!("{} — K", spend.join(" · "))
+        });
         let st: Vec<String> = you
             .statuses
             .iter()
@@ -615,16 +656,18 @@ impl Hud {
             })
             .collect();
         self.statuses.set_text(&st.join("   "));
+        self.statuses.set_visible(!st.is_empty());
         self.zone.set_text(&you.zone);
+        self.interact.set_text(&if talking {
+            String::new()
+        } else {
+            nearest_npc(s)
+                .map(|name| format!("E    {name}"))
+                .unwrap_or_default()
+        });
         let hours = (you.tod * 24.0) as i32;
         let mins = ((you.tod * 24.0 - hours as f32) * 60.0) as i32;
-        let phase = if (0.25..0.75).contains(&you.tod) {
-            "☀"
-        } else {
-            "☾"
-        };
-        self.clock
-            .set_text(&format!("{phase} {hours:02}:{mins:02}"));
+        self.clock.set_text(&format!("{hours:02}:{mins:02}"));
 
         // Minimap follows the player, centred.
         let n = s.size.max(1) as f32;
@@ -656,7 +699,7 @@ impl Hud {
                     } else {
                         String::new()
                     };
-                    b.set_text(&format!("{} {}{}", SPELL_KEYS[i], sp.name, cd));
+                    b.set_text(&format!("{}  {}{}", SPELL_KEYS[i], sp.name, cd));
                     let ready = sp.cd <= 0.05 && you.mana >= sp.mana;
                     let c = parse_color(&sp.color);
                     b.add_theme_color_override(
@@ -677,17 +720,15 @@ impl Hud {
             for (i, slot) in self.slots.iter_mut().enumerate() {
                 match s.inventory.get(i) {
                     Some(st) => {
-                        slot.set_disabled(false);
                         slot.set_button_icon(&super::icons::icon(st, &s.catalog));
                         let qty = if st.qty > 1 {
                             format!(" ×{}", st.qty)
                         } else {
                             String::new()
                         };
-                        slot.set_tooltip_text(&format!("{}  {}{}", i + 1, s.stack_name(st), qty));
+                        slot.set_tooltip_text(&format!("{}{}", s.stack_name(st), qty));
                     }
                     None => {
-                        slot.set_disabled(true);
                         slot.set_button_icon(Gd::<godot::classes::Texture2D>::null_arg());
                         slot.set_tooltip_text("");
                     }
@@ -703,4 +744,32 @@ impl Hud {
 /// Escapes BBCode brackets in server text.
 fn bb(s: &str) -> String {
     s.replace('[', "[lb]")
+}
+
+fn nearest_npc(s: &Session) -> Option<String> {
+    let mut best: Option<(f32, String)> = None;
+    for npc in &s.npcs {
+        let distance = (npc.x - s.you.x).hypot(npc.y - s.you.y);
+        if distance <= 2.6 && best.as_ref().is_none_or(|found| distance < found.0) {
+            best = Some((distance, tr(&npc.name)));
+        }
+    }
+    best.map(|(_, name)| name)
+}
+
+fn meter_readout() -> Gd<Label> {
+    let mut l = label("", 12);
+    l.set_custom_minimum_size(Vector2::new(64.0, 0.0));
+    l.set_horizontal_alignment(godot::global::HorizontalAlignment::RIGHT);
+    l
+}
+
+fn meter_row(bar: Gd<ProgressBar>, readout: Gd<Label>) -> Gd<HBoxContainer> {
+    let mut row = HBoxContainer::new_alloc();
+    row.add_theme_constant_override("separation", 6);
+    let mut bar = bar;
+    bar.set_h_size_flags(SizeFlags::EXPAND_FILL);
+    row.add_child(&bar);
+    row.add_child(&readout);
+    row
 }

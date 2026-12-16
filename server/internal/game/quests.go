@@ -555,7 +555,7 @@ func (g *Game) questJournal(p *Player, d *dlg) {
 			color = "#ffb040"
 		}
 		hint := def.Text
-		d.optx(protocol.Option{ID: "qabandon:" + qs.ID, Label: label, Hint: hint + "\n\n(click to abandon)", Color: color})
+		d.optx(protocol.Option{ID: "qabandon:" + qs.ID, Label: label, Hint: hint, Color: color})
 	}
 }
 

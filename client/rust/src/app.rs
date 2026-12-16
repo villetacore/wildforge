@@ -1,17 +1,16 @@
 //! `WildforgeGame`, the root node of the client. It is a small state machine
 //! (login screen <-> in game) that wires together networking, the session
-//! data, the 3D world view, the UI and input.
+//! data, the isometric world view, the UI and input.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::rc::Rc;
 
 use godot::classes::display_server::WindowMode;
 use godot::classes::input::MouseMode;
 use godot::classes::DisplayServer;
-use godot::classes::{
-    INode3D, Input, InputEvent, InputEventMouseButton, InputEventMouseMotion, Node3D,
-};
+use godot::classes::{INode3D, Input, InputEvent, InputEventMouseButton, Node3D};
 use godot::global::MouseButton;
 use godot::prelude::*;
 use serde_json::json;
@@ -27,8 +26,23 @@ use crate::ui::hud::Hud;
 use crate::ui::login::LoginUi;
 use crate::ui::pause::PauseMenu;
 use crate::ui::{escape, UiEvent, UiQueue};
+use crate::world::camera::screen_ground;
 use crate::world::entities::{Pick, RANK_COLORS};
+use crate::world::terrain;
 use crate::world::WorldView;
+
+/// A click-to-move order. `follow` keeps the point under the cursor while
+/// the button is held. `then_npc` talks once the hero is in range.
+struct WalkOrder {
+    dest: Vector2,
+    follow: bool,
+    then_npc: Option<i64>,
+    best: f32,
+    stuck: f32,
+    /// Tile centers (the last one is `dest`) around blocked ground.
+    path: Vec<Vector2>,
+    repath: f32,
+}
 
 struct InGame {
     session: Session,
@@ -52,16 +66,14 @@ pub struct WildforgeGame {
     login: Option<LoginUi>,
     game: Option<InGame>,
     input: InputState,
-    dragging: bool,
-    drag_moved: f32,
-    press_pos: Vector2,
+    walk: Option<WalkOrder>,
     sent_dir: Vector2,
     script: Option<Script>,
     settings: Settings,
 }
 
 /// Dev/docs helper: WILDFORGE_SCRIPT=<file> runs simple commands once in game
-/// (wait s · shot path.png · chat text · yaw rad · pitch rad · zoom dist ·
+/// (wait s · shot path.png · chat text · zoom ortho-size ·
 /// menu name · talk opt · move dx dy · target nearest · quit).
 struct Script {
     lines: Vec<String>,
@@ -83,9 +95,7 @@ impl INode3D for WildforgeGame {
             game: None,
             input: InputState::default(),
             settings: Settings::default(),
-            dragging: false,
-            drag_moved: 0.0,
-            press_pos: Vector2::ZERO,
+            walk: None,
             sent_dir: Vector2::ZERO,
             script: std::env::var("WILDFORGE_SCRIPT")
                 .ok()
@@ -133,7 +143,8 @@ impl INode3D for WildforgeGame {
         }
         if let (Some(g), Some(lib)) = (&mut self.game, &self.lib) {
             g.world.update(delta, &g.session);
-            g.hud.update(&g.session, lib, g.world.camera.yaw);
+            let talking = g.dialog.visible();
+            g.hud.update(&g.session, lib, g.world.camera.yaw, talking);
             g.crafting.update(&g.session, lib);
         }
     }
@@ -149,7 +160,7 @@ impl INode3D for WildforgeGame {
         if self.game.is_none() {
             return;
         }
-        let action_mode = self.action_mode();
+        let playing = self.playing();
         if let Ok(mb) = event.clone().try_cast::<InputEventMouseButton>() {
             let pressed = mb.is_pressed();
             match mb.get_button_index() {
@@ -159,37 +170,14 @@ impl INode3D for WildforgeGame {
                 MouseButton::WHEEL_DOWN if pressed => {
                     self.game.as_mut().unwrap().world.camera.zoom(1.0)
                 }
-                // Action mode: the mouse aims the camera, buttons attack.
-                MouseButton::LEFT if action_mode && pressed => self.attack("light"),
-                MouseButton::RIGHT if action_mode && pressed => self.attack("heavy"),
-                // Cursor mode (Ctrl held or a window open): drag to orbit, click to pick.
-                MouseButton::RIGHT | MouseButton::MIDDLE if !action_mode => {
-                    self.dragging = pressed;
-                    if pressed {
-                        self.press_pos = mb.get_position();
-                    }
-                }
-                MouseButton::LEFT if !action_mode => {
-                    if pressed {
-                        self.press_pos = mb.get_position();
-                        self.drag_moved = 0.0;
-                    } else if self.drag_moved < 6.0 {
-                        self.click(mb.get_position());
+                MouseButton::RIGHT if playing && pressed => self.attack("heavy"),
+                MouseButton::LEFT if playing && pressed => self.press_world(mb.get_position()),
+                MouseButton::LEFT if !pressed => {
+                    if let Some(order) = &mut self.walk {
+                        order.follow = false;
                     }
                 }
                 _ => {}
-            }
-        } else if let Ok(mm) = event.try_cast::<InputEventMouseMotion>() {
-            let rel = mm.get_relative();
-            self.drag_moved += rel.length();
-            if action_mode || self.dragging {
-                let s = if action_mode { 0.8 } else { 1.0 };
-                self.game
-                    .as_mut()
-                    .unwrap()
-                    .world
-                    .camera
-                    .rotate(rel.x * s, rel.y * s);
             }
         }
     }
@@ -227,9 +215,6 @@ impl WildforgeGame {
         self.base_mut().add_child(&hud.layer);
         let mut world = world;
         world.grade.set_enabled(self.settings.grading);
-        world
-            .camera
-            .set_controls(self.settings.sensitivity, self.settings.invert_y);
         self.game = Some(InGame {
             session,
             world,
@@ -270,9 +255,6 @@ impl WildforgeGame {
         self.apply_display();
         if let Some(g) = &mut self.game {
             g.world.grade.set_enabled(self.settings.grading);
-            g.world
-                .camera
-                .set_controls(self.settings.sensitivity, self.settings.invert_y);
         }
         if lang_changed {
             let lang = self.settings.lang.clone();
@@ -327,13 +309,10 @@ impl WildforgeGame {
         }
     }
 
-    /// Action mode captures the mouse for camera and attacks; it is off
-    /// while Ctrl is held or any window wants the cursor.
-    fn action_mode(&self) -> bool {
+    /// World clicks attack and pick targets. Menus and chat take the cursor.
+    fn playing(&self) -> bool {
         let Some(g) = &self.game else { return false };
-        let ctrl = Input::singleton().is_physical_key_pressed(godot::global::Key::CTRL);
-        !(ctrl
-            || g.dialog.visible()
+        !(g.dialog.visible()
             || g.pause.visible()
             || g.crafting.visible()
             || g.hud.cursor_wanted()
@@ -341,47 +320,224 @@ impl WildforgeGame {
     }
 
     fn update_mouse_mode(&mut self) {
-        let want = if self.game.is_some() && self.action_mode() {
-            MouseMode::CAPTURED
-        } else {
-            MouseMode::VISIBLE
-        };
         let mut input = Input::singleton();
-        if input.get_mouse_mode() != want {
-            input.set_mouse_mode(want);
+        if input.get_mouse_mode() != MouseMode::VISIBLE {
+            input.set_mouse_mode(MouseMode::VISIBLE);
         }
     }
 
-    /// Camera-forward direction on the ground, as server (x, y).
+    /// Aim at the cursor on the ground plane through the local character.
     fn aim(&self) -> Vector2 {
-        self.game
-            .as_ref()
-            .map(|g| g.world.camera.basis_2d().0)
-            .unwrap_or(Vector2::new(0.0, 1.0))
+        let Some(g) = &self.game else {
+            return Vector2::UP;
+        };
+        let camera = &g.world.camera;
+        let fallback = self.sent_dir.try_normalized().unwrap_or(Vector2::UP);
+        let Some(player) = g.world.entities.player_position(g.session.my_id) else {
+            return fallback;
+        };
+        let Some(viewport) = camera.cam.get_viewport() else {
+            return fallback;
+        };
+        let mouse = viewport.get_mouse_position();
+        let origin = camera.cam.project_ray_origin(mouse);
+        let ray = camera.cam.project_ray_normal(mouse);
+        let target = origin + ray * ((player.y - origin.y) / ray.y);
+        let direction = Vector2::new(target.x - player.x, target.z - player.z);
+        if direction.length_squared() < 0.01 {
+            fallback
+        } else {
+            direction.normalized()
+        }
     }
 
     fn attack(&mut self, kind: &str) {
+        self.clear_walk();
         let f = self.aim();
         self.send(json!({ "t": "attack", "opt": kind, "dx": f.x, "dy": f.y }));
     }
 
-    /// Left click in the world: select an enemy (and attack it if it was
-    /// already selected) or talk to an NPC.
-    fn click(&mut self, pos: Vector2) {
-        let Some(g) = &mut self.game else { return };
-        let cam = g.world.camera.cam.clone();
-        match g.world.entities.pick(&cam, pos) {
+    /// Left press: walk to empty ground, walk up to an NPC, or strike an enemy.
+    fn press_world(&mut self, pos: Vector2) {
+        let hit = self.game.as_ref().and_then(|g| {
+            let cam = g.world.camera.cam.clone();
+            g.world.entities.pick(&cam, pos)
+        });
+        match hit {
             Some(Pick::Enemy(id)) => {
+                self.clear_walk();
+                let Some(g) = &mut self.game else { return };
                 let again = g.world.entities.target == id;
                 g.world.entities.target = id;
                 self.send(json!({ "t": "target", "target": id }));
                 if again {
-                    self.send(json!({ "t": "attack" }));
+                    let f = self.aim();
+                    self.send(json!({ "t": "attack", "opt": "light", "dx": f.x, "dy": f.y }));
                 }
             }
-            Some(Pick::Npc(id)) => self.send(json!({ "t": "target", "target": id })),
-            _ => {}
+            Some(Pick::Npc(id)) => self.approach_npc(id),
+            _ => {
+                if let Some(ground) = self.ground_at(pos) {
+                    self.walk = Some(WalkOrder::to(ground, true, None));
+                    self.show_walk_marker();
+                }
+            }
         }
+    }
+
+    /// Walk into talk range, then open the conversation. A nearby NPC talks at once.
+    fn approach_npc(&mut self, id: i64) {
+        let at = self
+            .game
+            .as_ref()
+            .and_then(|g| g.world.entities.actor_ground(Pick::Npc(id)));
+        let Some(at) = at else { return };
+        if self.player_xz().is_some_and(|p| p.distance_to(at) <= 1.85) {
+            self.clear_walk();
+            self.send(json!({ "t": "target", "target": id }));
+            return;
+        }
+        self.walk = Some(WalkOrder::to(at, false, Some(id)));
+        self.show_walk_marker();
+    }
+
+    fn clear_walk(&mut self) {
+        self.walk = None;
+        self.show_walk_marker();
+    }
+
+    fn show_walk_marker(&mut self) {
+        let point = self.walk.as_ref().map(|order| order.dest);
+        if let Some(g) = &mut self.game {
+            g.world.show_destination(point);
+        }
+    }
+
+    fn player_xz(&self) -> Option<Vector2> {
+        let g = self.game.as_ref()?;
+        g.world
+            .entities
+            .player_position(g.session.my_id)
+            .map(|p| Vector2::new(p.x, p.z))
+    }
+
+    /// Where the cursor meets the terrain, in ground coordinates.
+    fn ground_at(&self, screen: Vector2) -> Option<Vector2> {
+        let cam = &self.game.as_ref()?.world.camera.cam;
+        let origin = cam.project_ray_origin(screen);
+        let ray = cam.project_ray_normal(screen);
+        if ray.y.abs() < 1e-4 {
+            return None;
+        }
+        let mut t = 8.0;
+        for _ in 0..16 {
+            let p = origin + ray * t;
+            let gap = p.y - terrain::height(p.x, p.z);
+            if gap.abs() < 0.2 {
+                return Some(Vector2::new(p.x, p.z));
+            }
+            t -= gap / ray.y;
+            if !(0.2..500.0).contains(&t) {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// Keyboard moves in screen space. With the keys released, a click order
+    /// steers toward its point and stops on arrival or when the way is blocked.
+    fn steer(&mut self, delta: f32, keys: (i32, i32)) -> Vector2 {
+        let (axis_right, axis_up) = screen_ground();
+        let keyed = (axis_right * keys.0 as f32 + axis_up * keys.1 as f32).limit_length(None);
+        if keyed.length_squared() > 0.01 {
+            self.clear_walk();
+            return keyed;
+        }
+        let Some(mut order) = self.walk.take() else {
+            return Vector2::ZERO;
+        };
+        if order.follow
+            && !(self.playing() && Input::singleton().is_mouse_button_pressed(MouseButton::LEFT))
+        {
+            order.follow = false;
+        }
+        if order.follow {
+            if let Some(screen) = self
+                .game
+                .as_ref()
+                .and_then(|g| g.world.camera.cam.get_viewport())
+                .map(|viewport| viewport.get_mouse_position())
+            {
+                if let Some(ground) = self.ground_at(screen) {
+                    order.dest = ground;
+                }
+            }
+        } else if let Some(id) = order.then_npc {
+            if let Some(at) = self
+                .game
+                .as_ref()
+                .and_then(|g| g.world.entities.actor_ground(Pick::Npc(id)))
+            {
+                order.dest = at;
+            }
+        }
+        let Some(here) = self.player_xz() else {
+            self.walk = Some(order);
+            self.show_walk_marker();
+            return Vector2::ZERO;
+        };
+        order.repath -= delta;
+        let underground = self
+            .game
+            .as_ref()
+            .and_then(|g| g.world.entities.player_position(g.session.my_id))
+            .is_some_and(|p| p.y < -5.0);
+        if !underground && order.repath <= 0.0 {
+            if let Some(g) = self.game.as_ref() {
+                order.path = route(&g.session, here, order.dest);
+            }
+            order.repath = 0.3;
+        }
+        while order
+            .path
+            .first()
+            .is_some_and(|point| here.distance_to(*point) < 0.4 && order.path.len() > 1)
+        {
+            order.path.remove(0);
+        }
+        let aim = order.path.first().copied().unwrap_or(order.dest);
+        let to = aim - here;
+        let dist = to.length();
+        let goal = here.distance_to(order.dest);
+        let stop = if order.then_npc.is_some() { 1.85 } else { 0.42 };
+        if goal <= stop {
+            if let Some(id) = order.then_npc {
+                self.send(json!({ "t": "target", "target": id }));
+            }
+            self.show_walk_marker();
+            return Vector2::ZERO;
+        }
+        if dist < 0.001 {
+            if !order.path.is_empty() {
+                order.path.remove(0);
+            }
+            self.walk = Some(order);
+            self.show_walk_marker();
+            return Vector2::ZERO;
+        }
+        order.stuck += delta;
+        if dist + 0.05 < order.best {
+            order.best = dist;
+            order.stuck = 0.0;
+        }
+        if order.stuck > 0.7 {
+            self.show_walk_marker();
+            return Vector2::ZERO;
+        }
+        let dir = to / dist;
+        self.walk = Some(order);
+        self.show_walk_marker();
+        dir
     }
 
     fn run_script(&mut self, delta: f32) {
@@ -697,13 +853,15 @@ impl WildforgeGame {
                         self.send(json!({ "t": "chat", "text": text }));
                     }
                     if let Some(g) = &mut self.game {
-                        g.hud.chat_input.clear();
-                        g.hud.chat_input.release_focus();
+                        g.hud.finish_chat();
                     }
                     self.input.chat_block = 0.2;
                 }
                 UiEvent::UseItem(i) => self.send(json!({ "t": "use", "index": i })),
                 UiEvent::DropItem(i) => self.send(json!({ "t": "drop", "index": i })),
+                UiEvent::Swap(from, to) => {
+                    self.send(json!({ "t": "swap", "index": from, "opt": to.to_string() }))
+                }
                 UiEvent::Unequip(slot) => self.send(json!({ "t": "unequip", "slot": slot })),
                 UiEvent::Craft(id) => self.send(json!({ "t": "craft", "recipe": id })),
                 UiEvent::CraftSelected => {
@@ -713,11 +871,29 @@ impl WildforgeGame {
                 }
                 UiEvent::ToggleCrafting => {
                     if let Some(g) = &mut self.game {
+                        g.pause.hide();
                         g.crafting.toggle();
                     }
                 }
+                UiEvent::ToggleInventory => {
+                    if let Some(g) = &mut self.game {
+                        g.pause.hide();
+                        g.hud.toggle_inventory();
+                    }
+                }
+                UiEvent::ToggleMap => {
+                    if let Some(g) = &mut self.game {
+                        g.pause.hide();
+                        g.hud.toggle_map();
+                    }
+                }
                 UiEvent::Cast(i) => self.send(json!({ "t": "cast", "spell": i })),
-                UiEvent::Menu(m) => self.send(json!({ "t": "menu", "menu": m })),
+                UiEvent::Menu(m) => {
+                    if let Some(g) = &mut self.game {
+                        g.pause.hide();
+                    }
+                    self.send(json!({ "t": "menu", "menu": m }));
+                }
                 UiEvent::DialogOption(id) => self.talk(&id, None),
                 UiEvent::DialogSubmit(text) => {
                     self.talk("submit", Some(text));
@@ -795,20 +971,14 @@ impl WildforgeGame {
         let commands: Vec<Command> = if typing {
             let godot_input = Input::singleton();
             if godot_input.is_physical_key_pressed(godot::global::Key::ESCAPE) {
-                g.hud.chat_input.release_focus();
+                g.hud.dismiss_chat();
                 g.dialog.prompt.release_focus();
             }
             self.input.release().into_iter().collect()
         } else {
             self.input.poll(delta)
         };
-        // Camera-relative movement, re-sent when the camera turns.
-        let (right, fwd) = self.input.direction();
-        let (f, r) = g.world.camera.basis_2d();
-        let mut dir = f * fwd as f32 + r * right as f32;
-        if dir.length() > 0.01 {
-            dir = dir.normalized();
-        }
+        let dir = self.steer(delta, self.input.direction());
         let changed = (dir - self.sent_dir).length() > 0.06
             || (dir.length() < 0.01) != (self.sent_dir.length() < 0.01);
         if changed {
@@ -818,8 +988,12 @@ impl WildforgeGame {
         for c in commands {
             let msg = match c {
                 Command::Move => continue,
-                Command::Jump => json!({ "t": "jump" }),
+                Command::Jump => {
+                    self.clear_walk();
+                    json!({ "t": "jump" })
+                }
                 Command::Dodge => {
+                    self.clear_walk();
                     let d = self.sent_dir;
                     json!({ "t": "dodge", "dx": d.x, "dy": d.y })
                 }
@@ -870,12 +1044,202 @@ impl WildforgeGame {
                 }
                 Command::FocusChat => {
                     if let Some(g) = &mut self.game {
-                        g.hud.chat_input.grab_focus();
+                        g.hud.open_chat();
                     }
                     continue;
                 }
             };
             self.send(msg);
+        }
+    }
+}
+
+impl WalkOrder {
+    fn to(dest: Vector2, follow: bool, then_npc: Option<i64>) -> Self {
+        Self {
+            dest,
+            follow,
+            then_npc,
+            best: f32::MAX,
+            stuck: 0.0,
+            path: Vec::new(),
+            repath: 0.0,
+        }
+    }
+}
+
+/// Water, walls, buildings, lava and city walls. Matches the server's blocked set,
+/// aside from living resource nodes, which the hero can slide past.
+fn tile_open(session: &Session, x: i32, y: i32) -> bool {
+    if x < 0 || y < 0 || x >= session.size as i32 || y >= session.size as i32 {
+        return false;
+    }
+    let i = y as usize * session.size + x as usize;
+    !matches!(
+        session.terrain.get(i).copied().unwrap_or(1),
+        1 | 6 | 13 | 14 | 16
+    )
+}
+
+fn nearest_open(session: &Session, to: Vector2) -> (i32, i32) {
+    let x = to.x.floor() as i32;
+    let y = to.y.floor() as i32;
+    if tile_open(session, x, y) {
+        return (x, y);
+    }
+    for radius in 1i32..=8 {
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                if dx.abs() != radius && dy.abs() != radius {
+                    continue;
+                }
+                if tile_open(session, x + dx, y + dy) {
+                    return (x + dx, y + dy);
+                }
+            }
+        }
+    }
+    (x, y)
+}
+
+/// Waypoints from `from` to `to`, pulled straight wherever the tiles allow.
+/// A direct line is used when no route is found.
+fn route(session: &Session, from: Vector2, to: Vector2) -> Vec<Vector2> {
+    let start = (from.x.floor() as i32, from.y.floor() as i32);
+    let goal = nearest_open(session, to);
+    if start == goal {
+        return vec![to];
+    }
+    let heuristic = |x: i32, y: i32| {
+        let dx = (x - goal.0).abs();
+        let dy = (y - goal.1).abs();
+        10 * dx.max(dy) + 4 * dx.min(dy)
+    };
+    let mut heap = BinaryHeap::new();
+    let mut best: HashMap<(i32, i32), i32> = HashMap::new();
+    let mut came: HashMap<(i32, i32), (i32, i32)> = HashMap::new();
+    best.insert(start, 0);
+    heap.push((Reverse(heuristic(start.0, start.1)), 0, start));
+    let steps = [
+        (1, 0, 10),
+        (-1, 0, 10),
+        (0, 1, 10),
+        (0, -1, 10),
+        (1, 1, 14),
+        (1, -1, 14),
+        (-1, 1, 14),
+        (-1, -1, 14),
+    ];
+    let mut found = false;
+    let mut expanded = 0;
+    while let Some((Reverse(_), cost, node)) = heap.pop() {
+        if best.get(&node) != Some(&cost) {
+            continue;
+        }
+        if node == goal {
+            found = true;
+            break;
+        }
+        expanded += 1;
+        if expanded > 6000 {
+            break;
+        }
+        for (dx, dy, step) in steps {
+            let next = (node.0 + dx, node.1 + dy);
+            if !tile_open(session, next.0, next.1) {
+                continue;
+            }
+            if dx != 0
+                && dy != 0
+                && (!tile_open(session, node.0 + dx, node.1)
+                    || !tile_open(session, node.0, node.1 + dy))
+            {
+                continue;
+            }
+            let next_cost = cost + step;
+            if best.get(&next).is_some_and(|old| *old <= next_cost) {
+                continue;
+            }
+            best.insert(next, next_cost);
+            came.insert(next, node);
+            heap.push((
+                Reverse(next_cost + heuristic(next.0, next.1)),
+                next_cost,
+                next,
+            ));
+        }
+    }
+    if !found {
+        return vec![to];
+    }
+    let mut chain = vec![goal];
+    let mut cursor = goal;
+    while cursor != start {
+        let Some(prev) = came.get(&cursor).copied() else {
+            return vec![to];
+        };
+        cursor = prev;
+        chain.push(cursor);
+        if chain.len() > 2048 {
+            return vec![to];
+        }
+    }
+    chain.reverse();
+    let mut smooth = Vec::new();
+    let mut i = 0;
+    while i < chain.len() - 1 {
+        let mut far = i + 1;
+        let mut j = chain.len() - 1;
+        while j > i + 1 {
+            if line_clear(session, chain[i], chain[j]) {
+                far = j;
+                break;
+            }
+            j -= 1;
+        }
+        let tile = chain[far];
+        let exact = (to.x.floor() as i32, to.y.floor() as i32);
+        if far == chain.len() - 1 && tile == exact {
+            smooth.push(to);
+        } else {
+            smooth.push(Vector2::new(tile.0 as f32 + 0.5, tile.1 as f32 + 0.5));
+        }
+        i = far;
+    }
+    if smooth.is_empty() {
+        smooth.push(to);
+    }
+    smooth
+}
+
+fn line_clear(session: &Session, a: (i32, i32), b: (i32, i32)) -> bool {
+    let mut x = a.0;
+    let mut y = a.1;
+    let dx = (b.0 - a.0).abs();
+    let dy = (b.1 - a.1).abs();
+    let sx = (b.0 - a.0).signum();
+    let sy = (b.1 - a.1).signum();
+    let mut err = dx - dy;
+    loop {
+        if (x, y) != a && (x, y) != b && !tile_open(session, x, y) {
+            return false;
+        }
+        if x == b.0 && y == b.1 {
+            return true;
+        }
+        let doubled = 2 * err;
+        let step_x = doubled > -dy;
+        let step_y = doubled < dx;
+        if step_x && step_y && (!tile_open(session, x + sx, y) || !tile_open(session, x, y + sy)) {
+            return false;
+        }
+        if step_x {
+            err -= dy;
+            x += sx;
+        }
+        if step_y {
+            err += dx;
+            y += sy;
         }
     }
 }

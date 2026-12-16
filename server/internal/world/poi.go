@@ -93,6 +93,7 @@ func biomeGround(biome string) Terrain {
 func (w *World) placePOIs() {
 	pk := w.pack.POIs
 	r := rand.New(rand.NewPCG(uint64(w.seed), 0x9015))
+	roadDist := w.roadDistances()
 	for zi, z := range w.pack.Zones {
 		var want []string
 		var dungeons []int
@@ -130,11 +131,15 @@ func (w *World) placePOIs() {
 			dungeons = append(dungeons, -1)
 		}
 		for i, kind := range want {
-			x, y, ok := w.findPOISpot(zi, r)
+			x, y, ok := w.findPOISpot(zi, kind, roadDist, r)
 			if !ok {
 				continue
 			}
 			w.stampPOI(w.pack.POIKind(kind), zi, x, y, dungeons[i], r)
+			switch kind {
+			case "farm", "nomads", "lodge", "shrine", "mine":
+				w.joinRoad(x, y, roadDist[w.Index(x, y)])
+			}
 		}
 	}
 }
@@ -153,11 +158,23 @@ func weightedKind(pool []*content.POIKind, r *rand.Rand) *content.POIKind {
 	return pool[len(pool)-1]
 }
 
-func (w *World) findPOISpot(zi int, r *rand.Rand) (int, int, bool) {
+func (w *World) findPOISpot(zi int, kind string, roadDist []int, r *rand.Rand) (int, int, bool) {
 	t := w.Towns[zi]
-	for try := 0; try < 600; try++ {
+	best, bestX, bestY := math.Inf(1), 0, 0
+	desired := 24
+	switch kind {
+	case "farm", "nomads":
+		desired = 9
+	case "shrine", "bandit_camp":
+		desired = 14
+	case "lodge", "mine":
+		desired = 21
+	case "cave", "cult_camp", "hermit", "rift":
+		desired = 40
+	}
+	for try, viable := 0, 0; try < 660 && viable < 22; try++ {
 		a := r.Float64() * 2 * math.Pi
-		d := t.R + 16 + r.Float64()*100
+		d := t.R + 16 + r.Float64()*134
 		x, y := int(t.X+math.Cos(a)*d), int(t.Y+math.Sin(a)*d)
 		if x < 12 || y < 12 || x >= w.Size-12 || y >= w.Size-12 || int(w.Zone[w.Index(x, y)]) != zi {
 			continue
@@ -185,10 +202,21 @@ func (w *World) findPOISpot(zi int, r *rand.Rand) (int, int, bool) {
 			}
 		}
 		if ok {
-			return x, y, true
+			viable++
+			road := roadDist[w.Index(x, y)]
+			score := float64(abs(road-desired)) + r.Float64()*12
+			if kind == "farm" {
+				score += math.Abs(math.Abs(float64(x)-w.RiverX(y))-16) * .16
+			}
+			if kind == "lodge" && w.at(x, y) == Forest {
+				score *= .68
+			}
+			if score < best {
+				best, bestX, bestY = score, x, y
+			}
 		}
 	}
-	return 0, 0, false
+	return bestX, bestY, !math.IsInf(best, 1)
 }
 
 type piece struct {

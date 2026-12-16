@@ -101,7 +101,7 @@ func (g *Game) broadcastState() {
 				m.Enemies = append(m.Enemies, protocol.Enemy{
 					ID: id, Kind: e.Fam.ID, Name: e.Name, Model: e.Fam.Model, Tex: e.Fam.Texture, Color: e.Color, Glow: e.Glow,
 					Scale: e.Scale, Rank: e.Rank, X: e.X, Y: e.Y, HP: math.Round(e.HP), MaxHP: e.MaxHP, Level: e.Level, Status: st,
-					Anim: e.Anim, Seq: e.Seq,
+					Anim: e.Anim, Seq: e.Seq, AimYaw: e.AimYaw,
 				})
 			}
 		}

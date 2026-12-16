@@ -69,37 +69,38 @@ type Contract struct {
 
 // Character is the persistent part of a player, saved as JSON by storage.
 type Character struct {
-	Level      int                       `json:"level"`
-	XP         int                       `json:"xp"`
-	HP         float64                   `json:"hp"`
-	Mana       float64                   `json:"mana"`
-	Gold       int                       `json:"gold"`
-	X          float64                   `json:"x"`
-	Y          float64                   `json:"y"`
-	Inventory  []content.Stack           `json:"inventory"`
-	Equip      map[string]*content.Stack `json:"equip"`
-	Weapon     string                    `json:"weapon,omitempty"` // legacy, migrated into Equip
-	Armor      string                    `json:"armor,omitempty"`  // legacy, migrated into Equip
-	Kills      int                       `json:"kills"`
-	Attrs      [4]int                    `json:"attrs"`
-	StatPoints int                       `json:"stat_points"`
-	PerkPoints int                       `json:"perk_points"`
-	Perks      []string                  `json:"perks"`
-	Spells     []string                  `json:"spells"`
-	SpellBar   [6]string                 `json:"spell_bar"`
-	Look       protocol.Look             `json:"look"`
-	Rep        map[string]int            `json:"rep"`
-	Pets       []PetData                 `json:"pets"`
-	ActivePet  int                       `json:"active_pet"`
-	Contracts  []Contract                `json:"contracts"`
-	Statuses   []Status                  `json:"statuses"`
-	Mood       float64                   `json:"mood"`
-	Title      string                    `json:"title"`
-	Bosses     int                       `json:"bosses"`
-	Migrated   int                       `json:"migrated"`
-	Quests     []QuestState              `json:"quests"`
-	DoneQuests []string                  `json:"done_quests"`
-	Waystones  []int                     `json:"waystones"`
+	Level       int                       `json:"level"`
+	XP          int                       `json:"xp"`
+	HP          float64                   `json:"hp"`
+	Mana        float64                   `json:"mana"`
+	Gold        int                       `json:"gold"`
+	X           float64                   `json:"x"`
+	Y           float64                   `json:"y"`
+	Inventory   []content.Stack           `json:"inventory"`
+	Equip       map[string]*content.Stack `json:"equip"`
+	Weapon      string                    `json:"weapon,omitempty"` // legacy, migrated into Equip
+	Armor       string                    `json:"armor,omitempty"`  // legacy, migrated into Equip
+	Kills       int                       `json:"kills"`
+	Attrs       [4]int                    `json:"attrs"`
+	StatPoints  int                       `json:"stat_points"`
+	PerkPoints  int                       `json:"perk_points"`
+	Perks       []string                  `json:"perks"`
+	Spells      []string                  `json:"spells"`
+	SpellBar    [6]string                 `json:"spell_bar"`
+	Look        protocol.Look             `json:"look"`
+	Rep         map[string]int            `json:"rep"`
+	Pets        []PetData                 `json:"pets"`
+	ActivePet   int                       `json:"active_pet"`
+	Contracts   []Contract                `json:"contracts"`
+	Statuses    []Status                  `json:"statuses"`
+	Mood        float64                   `json:"mood"`
+	Title       string                    `json:"title"`
+	Bosses      int                       `json:"bosses"`
+	Migrated    int                       `json:"migrated"`
+	Quests      []QuestState              `json:"quests"`
+	DoneQuests  []string                  `json:"done_quests"`
+	WorldLayout int                       `json:"world_layout,omitempty"`
+	Waystones   []int                     `json:"waystones"`
 }
 
 // QuestState is an accepted quest: the current step and its progress.

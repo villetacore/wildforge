@@ -14,6 +14,7 @@ use godot::classes::{
 use godot::prelude::*;
 
 use super::models::{self, ActorModel, HumanStyle};
+use super::painted::{Motion, PaintedActor, Sheets};
 use crate::content::{parse_color, ContentLibrary};
 use crate::net::protocol::{EnemyState, ItemState, Look, NpcInfo, PetState, PlayerState};
 use crate::net::Catalog;
@@ -32,9 +33,6 @@ void fragment() {
     ALBEDO = c;
 }
 "#;
-
-/// Hero looks selectable in character creation; index 5 is the procedural one.
-pub const PLAYER_MODELS: [&str; 5] = ["Knight", "Barbarian", "Mage", "Rogue", "Rogue_Hooded"];
 
 /// Skeletal models for monster families (file, weapon, off-hand, dye).
 fn enemy_rig(e: &EnemyState) -> Option<(&'static str, &'static str, &'static str, Option<Color>)> {
@@ -94,6 +92,12 @@ pub fn to_world(x: f32, y: f32) -> Vector3 {
     Vector3::new(x, super::terrain::height(x, y), y)
 }
 
+/// Eight facings, so characters read as isometric actors under the fixed camera.
+fn octant(yaw: f32) -> f32 {
+    const STEP: f32 = PI / 4.0;
+    (yaw / STEP).round() * STEP
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pick {
     Enemy(i64),
@@ -103,6 +107,7 @@ pub enum Pick {
 
 struct Actor {
     model: ActorModel,
+    painted: Option<PaintedActor>,
     label: Gd<Label3D>,
     bar: Option<Gd<MeshInstance3D>>,
     pos: Vector3,
@@ -110,6 +115,7 @@ struct Actor {
     yaw: f32,
     walk: f32,
     swing: f32,
+    impact: f32,
     hp: f32,
     max_hp: f32,
     sig: String,
@@ -149,6 +155,9 @@ impl Actor {
 
     fn set_hp(&mut self, hp: f32, max_hp: f32) {
         if (hp, max_hp) != (self.hp, self.max_hp) {
+            if self.hp >= 0.0 && hp < self.hp {
+                self.impact = 0.20;
+            }
             self.hp = hp;
             self.max_hp = max_hp;
             if let Some(bar) = &mut self.bar {
@@ -172,6 +181,7 @@ impl Actor {
                 b.set_modulate(Color::from_rgba(1.0, 1.0, 1.0, *t / 0.6));
             }
         }
+        self.impact = (self.impact - delta).max(0.0);
         let delta = if self.frozen { delta * 0.05 } else { delta };
         self.t += delta;
         let a = 1.0 - (-delta * 14.0).exp();
@@ -186,8 +196,9 @@ impl Actor {
         self.anim_t += delta;
         let pose = super::anim::pose(&self.anim, self.anim_t);
         if let Some(y) = self.fixed_yaw {
-            self.yaw = y;
+            self.yaw = octant(y);
         } else if let (Some(face), Some(_)) = (self.face, pose) {
+            let face = octant(face);
             let mut d = face - self.yaw;
             while d > PI {
                 d -= 2.0 * PI;
@@ -197,7 +208,7 @@ impl Actor {
             }
             self.yaw += d * (1.0 - (-delta * 20.0).exp());
         } else if Vector2::new(moved.x, moved.z).length() > 0.002 {
-            let want = moved.x.atan2(moved.z);
+            let want = octant(moved.x.atan2(moved.z));
             let mut d = want - self.yaw;
             while d > PI {
                 d -= 2.0 * PI;
@@ -212,6 +223,24 @@ impl Actor {
         } else {
             self.walk *= 1.0 - (delta * 8.0).min(1.0);
         }
+        if let Some(painted) = &mut self.painted {
+            painted.draw(Motion {
+                yaw: self.yaw,
+                speed,
+                clock: self.t,
+                walk: self.walk,
+                action: &self.anim,
+                elapsed: self.anim_t,
+                swing: self.swing,
+                impact: self.impact,
+                frozen: self.frozen,
+                pose: pose.as_ref(),
+            });
+            self.swing = (self.swing - delta).max(0.0);
+            self.model.root.set_position(self.pos);
+            return;
+        }
+
         let stride = self.walk.sin();
         let (bob, squash) = if self.slime {
             let s = (self.walk * 0.7).sin().abs();
@@ -320,6 +349,7 @@ struct GroundItem {
 
 pub struct Entities {
     root: Gd<Node3D>,
+    sheets: Sheets,
     bar_material: Gd<ShaderMaterial>,
     bar_mesh: Gd<QuadMesh>,
     players: HashMap<i64, Actor>,
@@ -390,41 +420,6 @@ fn outfit_style(info: &NpcInfo) -> HumanStyle {
     st
 }
 
-fn player_style(p: &PlayerState, me: bool) -> HumanStyle {
-    let mut st = style_from_look(&p.look);
-    st.outfit = "adventurer".into();
-    st.body = if p.armor.is_empty() {
-        if me {
-            Color::from_rgb(0.9, 0.7, 0.35)
-        } else {
-            Color::from_rgb(0.35, 0.5, 0.85)
-        }
-    } else {
-        parse_color(&p.armor)
-    };
-    if !p.armor.is_empty() {
-        st.body_tex = "steel".into();
-    }
-    st.legs = Color::from_rgb(0.32, 0.26, 0.2);
-    st.weapon = p.weapon.clone();
-    st.weapon_color = if p.wcolor.is_empty() {
-        Color::from_rgb(0.85, 0.86, 0.9)
-    } else {
-        parse_color(&p.wcolor)
-    };
-    st.helm = (!p.helm.is_empty()).then(|| parse_color(&p.helm));
-    if let Some((kind, color)) = p.shield.split_once(':') {
-        st.offhand = kind.into();
-        st.offhand_color = parse_color(color);
-    }
-    st.cape = Some(if p.title.is_empty() {
-        Color::from_rgb(0.55, 0.15, 0.12)
-    } else {
-        Color::from_rgb(0.2, 0.25, 0.6)
-    });
-    st
-}
-
 impl Entities {
     pub fn new(parent: &mut Gd<Node3D>) -> Entities {
         let mut root = Node3D::new_alloc();
@@ -450,6 +445,7 @@ impl Entities {
         root.add_child(&ring);
         Entities {
             root,
+            sheets: Sheets::new(),
             bar_material,
             bar_mesh,
             players: HashMap::new(),
@@ -489,7 +485,7 @@ impl Entities {
         label.set_modulate(color);
         label.set_render_priority(2);
         label.set_position(Vector3::new(0.0, h + 0.42, 0.0) / scale);
-        label.set_visibility_range_end(32.0);
+        label.set_visibility_range_end(56.0);
         label.set_scale(Vector3::splat(1.0 / scale));
         model.root.add_child(&label);
 
@@ -509,6 +505,7 @@ impl Entities {
         let pos = to_world(x, y);
         Actor {
             model,
+            painted: None,
             label,
             bar,
             pos,
@@ -516,6 +513,7 @@ impl Entities {
             yaw: 0.0,
             walk: 0.0,
             swing: 0.0,
+            impact: 0.0,
             hp: -1.0,
             max_hp: -1.0,
             sig: String::new(),
@@ -537,7 +535,7 @@ impl Entities {
         list: &[PlayerState],
         my_id: i64,
         _catalog: &Catalog,
-        lib: &ContentLibrary,
+        _lib: &ContentLibrary,
     ) {
         let mut seen = HashSet::new();
         for p in list {
@@ -553,13 +551,14 @@ impl Entities {
                 }
             }
             if !self.players.contains_key(&p.id) {
-                let st = player_style(p, me);
-                let model = PLAYER_MODELS
-                    .get(p.look.model as usize)
-                    .and_then(|file| {
-                        super::rig::character(lib, file, &st.weapon, &st.offhand, None)
-                    })
-                    .unwrap_or_else(|| models::humanoid(lib, &st));
+                let tint = if !p.armor.is_empty() {
+                    Color::WHITE.lerp(parse_color(&p.armor), 0.20)
+                } else if me {
+                    Color::WHITE
+                } else {
+                    Color::from_rgb(0.83, 0.92, 1.0)
+                };
+                let (model, painted) = self.sheets.knight(tint);
                 let label_color = if me {
                     Color::from_rgb(1.0, 0.92, 0.6)
                 } else {
@@ -575,6 +574,7 @@ impl Entities {
                     p.y,
                     false,
                 );
+                a.painted = Some(painted);
                 a.sig = sig;
                 self.players.insert(p.id, a);
             }
@@ -616,9 +616,22 @@ impl Entities {
             seen.insert(e.id);
             if !self.enemies.contains_key(&e.id) {
                 let color = parse_color(&e.color);
-                let mut model = enemy_rig(e)
-                    .and_then(|(file, w, o, dye)| super::rig::character(lib, file, w, o, dye))
-                    .unwrap_or_else(|| models::actor(&e.model, lib, &e.tex, color));
+                let tint = if e.glow.is_empty() {
+                    Color::WHITE
+                } else {
+                    Color::WHITE.lerp(parse_color(&e.glow), 0.24)
+                };
+                let (mut model, painted) = match self.sheets.monster(&e.kind, tint) {
+                    Some((model, painted)) => (model, Some(painted)),
+                    None => {
+                        let model = enemy_rig(e)
+                            .and_then(|(file, w, o, dye)| {
+                                super::rig::character(lib, file, w, o, dye)
+                            })
+                            .unwrap_or_else(|| models::actor(&e.model, lib, &e.tex, color));
+                        (model, None)
+                    }
+                };
                 if !e.glow.is_empty() {
                     let glow = parse_color(&e.glow);
                     super::rig::glow(&model, glow);
@@ -658,7 +671,7 @@ impl Entities {
                 let name = format!("{} {}", e.name, e.level);
                 let scale = if e.scale > 0.0 { e.scale } else { 1.0 };
                 let rank_color = parse_color(RANK_COLORS[e.rank.clamp(0, 5) as usize]);
-                let a = self.spawn_actor(
+                let mut a = self.spawn_actor(
                     model,
                     scale,
                     &name,
@@ -668,10 +681,13 @@ impl Entities {
                     e.y,
                     e.model == "slime",
                 );
+                a.painted = painted;
                 self.enemies.insert(e.id, a);
             }
             let a = self.enemies.get_mut(&e.id).unwrap();
-            a.set_anim(&e.anim, e.seq);
+            if a.set_anim(&e.anim, e.seq) && matches!(e.anim.as_str(), "windup" | "attack") {
+                a.face = e.aim_yaw;
+            }
             a.set_target(e.x, e.y);
             a.set_hp(e.hp, e.max_hp);
             // Witcher-style: only the target, elites and wounded foes show their name.
@@ -727,7 +743,7 @@ impl Entities {
             );
             a.fixed_yaw = Some(n.yaw);
             a.label.set_font_size(26);
-            a.label.set_visibility_range_end(18.0);
+            a.label.set_visibility_range_end(46.0);
             if !n.marker.is_empty() {
                 let mut mk = Label3D::new_alloc();
                 mk.set_text(&n.marker);
@@ -739,7 +755,7 @@ impl Entities {
                 mk.set_pixel_size(0.0014);
                 mk.set_modulate(Color::from_rgb(1.0, 0.85, 0.2));
                 mk.set_position(Vector3::new(0.0, 2.75, 0.0));
-                mk.set_visibility_range_end(45.0);
+                mk.set_visibility_range_end(57.0);
                 a.model.root.add_child(&mk);
             }
             self.npcs.insert(n.id, a);
@@ -840,6 +856,29 @@ impl Entities {
         self.players.get(&id).map(|a| a.pos)
     }
 
+    /// Actors close enough to the camera that a tree or wall could hide them.
+    pub fn visible_positions(&self, origin: Vector3) -> Vec<Vector3> {
+        let mut out = Vec::new();
+        for group in [&self.players, &self.enemies, &self.npcs, &self.pets] {
+            for actor in group.values() {
+                if actor.pos.distance_squared_to(origin) < 48.0 * 48.0 {
+                    out.push(actor.pos);
+                }
+            }
+        }
+        out
+    }
+
+    /// Ground position of a picked actor, used to walk up to them.
+    pub fn actor_ground(&self, pick: Pick) -> Option<Vector2> {
+        let actor = match pick {
+            Pick::Enemy(id) => self.enemies.get(&id),
+            Pick::Npc(id) => self.npcs.get(&id),
+            Pick::Player(id) => self.players.get(&id),
+        }?;
+        Some(Vector2::new(actor.pos.x, actor.pos.z))
+    }
+
     /// Finds the entity closest to a screen point (within 48 px of its body).
     pub fn pick(&self, cam: &Gd<Camera3D>, screen: Vector2) -> Option<Pick> {
         let mut best: Option<(f32, Pick)> = None;
@@ -905,7 +944,7 @@ impl Entities {
         let h = a.model.height * a.scale + a.model.float;
         b.set_position(Vector3::new(0.0, h + 0.85, 0.0) / a.scale);
         b.set_scale(Vector3::splat(1.0 / a.scale));
-        b.set_visibility_range_end(40.0);
+        b.set_visibility_range_end(58.0);
         a.model.root.add_child(&b);
         a.bubble = Some((b, 4.0 + text.len() as f32 * 0.05));
     }

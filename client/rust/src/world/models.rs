@@ -216,6 +216,9 @@ fn gable_mesh(w: f32, d: f32, h: f32) -> Gd<Mesh> {
     };
     quad([r0, r1, b, a], w * 0.5, slope * 0.5);
     quad([r1, r0, dd, c], w * 0.5, slope * 0.5);
+    st.generate_tangents();
+    let slopes = st.commit().expect("roof slopes");
+    st.begin(godot::classes::mesh::PrimitiveType::TRIANGLES);
     let mut tri = |p: [Vector3; 3]| {
         let n = (p[1] - p[0]).cross(p[2] - p[0]).normalized();
         for (i, q) in p.iter().enumerate() {
@@ -227,7 +230,11 @@ fn gable_mesh(w: f32, d: f32, h: f32) -> Gd<Mesh> {
     tri([a, dd, r0]);
     tri([c, b, r1]);
     st.generate_tangents();
-    st.commit().unwrap().upcast()
+    st.commit_ex()
+        .existing(&slopes)
+        .done()
+        .expect("roof ends")
+        .upcast()
 }
 
 pub fn instance(

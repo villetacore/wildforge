@@ -1,7 +1,7 @@
 //! Client-side content: finds the shared `content/` folder, loads textures
 //! from it and caches materials and item icons built from them.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -45,6 +45,7 @@ pub fn find_content_dir() -> Option<PathBuf> {
 }
 
 pub struct ContentLibrary {
+    scenery: OnceCell<crate::world::scenery::Scenery>,
     dir: Option<PathBuf>,
     textures: RefCell<HashMap<String, Option<Gd<Texture2D>>>>,
     normals: RefCell<HashMap<String, Option<Gd<Texture2D>>>>,
@@ -62,12 +63,18 @@ impl ContentLibrary {
             }
         }
         ContentLibrary {
+            scenery: OnceCell::new(),
             dir,
             textures: RefCell::default(),
             normals: RefCell::default(),
             materials: RefCell::default(),
             gltf: RefCell::default(),
         }
+    }
+
+    pub(crate) fn scenery(&self) -> &crate::world::scenery::Scenery {
+        self.scenery
+            .get_or_init(crate::world::scenery::Scenery::new)
     }
 
     /// Loads content/textures/<name>.png (cached). None if missing.
@@ -175,12 +182,14 @@ impl ContentLibrary {
             m.set_specular(0.7);
         }
         m.set_texture_filter(TextureFilter::LINEAR_WITH_MIPMAPS_ANISOTROPIC);
-        if let Some(tex) = self.texture(texture) {
+        let painted = self.scenery().surface(texture);
+        if let Some(tex) = painted.clone().or_else(|| self.texture(texture)) {
             m.set_texture(TextureParam::ALBEDO, &tex);
-            let bumpy = !matches!(
-                texture,
-                "slime" | "crystal" | "water" | "skin" | "window" | "lava"
-            );
+            let bumpy = painted.is_none()
+                && !matches!(
+                    texture,
+                    "slime" | "crystal" | "water" | "skin" | "window" | "lava"
+                );
             if bumpy {
                 if let Some(n) = self.normal_map(texture) {
                     m.set_feature(Feature::NORMAL_MAPPING, true);

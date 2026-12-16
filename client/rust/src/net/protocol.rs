@@ -394,6 +394,7 @@ pub struct EnemyState {
     pub status: Vec<String>,
     pub anim: String,
     pub seq: i64,
+    pub aim_yaw: Option<f32>,
 }
 
 #[derive(Deserialize, Debug, Clone, Default)]

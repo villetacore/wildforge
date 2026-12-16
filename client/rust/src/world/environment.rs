@@ -39,7 +39,7 @@ pub fn build(parent: &mut Gd<Node3D>) -> Lighting {
     env.set_adjustment_saturation(1.0);
     env.set_adjustment_contrast(1.08);
     env.set_volumetric_fog_enabled(true);
-    env.set_volumetric_fog_density(0.006);
+    env.set_volumetric_fog_density(0.0025);
     env.set_volumetric_fog_anisotropy(0.6);
     env.set_volumetric_fog_length(80.0);
 
@@ -193,6 +193,6 @@ impl Lighting {
         let fog = lerp_c(fog, Color::from_rgb(0.3, 0.04, 0.04), blood * 0.8);
         self.env.set_fog_light_color(fog);
         self.env
-            .set_fog_density(fog_density * (1.0 + self.night * 0.6 + blood));
+            .set_fog_density(fog_density * (0.62 + self.night * 0.6 + blood));
     }
 }

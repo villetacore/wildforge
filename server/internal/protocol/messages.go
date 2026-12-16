@@ -283,6 +283,7 @@ type Enemy struct {
 	Status []string `json:"status"`
 	Anim   string   `json:"anim"`
 	Seq    int      `json:"seq"`
+	AimYaw float64  `json:"aim_yaw"`
 }
 
 type Pet struct {

@@ -60,6 +60,15 @@ func (g *Game) tickGroundItems() {
 	}
 }
 
+// swapItems exchanges two inventory slots. The first nine slots are the hotbar.
+func (g *Game) swapItems(p *Player, a, b int) {
+	inv := p.Ch.Inventory
+	if a < 0 || b < 0 || a >= len(inv) || b >= len(inv) || a == b {
+		return
+	}
+	p.Ch.Inventory[a], p.Ch.Inventory[b] = p.Ch.Inventory[b], p.Ch.Inventory[a]
+}
+
 // useItem consumes, learns, adopts or equips an inventory slot.
 func (g *Game) useItem(p *Player, index int) {
 	c := p.Ch

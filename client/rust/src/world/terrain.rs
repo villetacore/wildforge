@@ -1,26 +1,19 @@
 //! Terrain: textured ground tiles in 32x32 chunks (one mesh per terrain type
 //! per chunk), coastline walls, an animated water surface, glowing lava,
-//! instanced grass and bridge parapets. Dungeon squares are skipped here;
+//! painted ground swatches. Dungeon squares are skipped here;
 //! `structures::DungeonView` draws (and redraws) them.
 
-use godot::classes::base_material_3d::{CullMode, Feature};
-use godot::classes::geometry_instance_3d::{ShadowCastingSetting, VisibilityRangeFadeMode};
+use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::mesh::PrimitiveType;
-use godot::classes::multi_mesh::TransformFormat;
-use godot::classes::{
-    Material, Mesh, MeshInstance3D, MultiMesh, MultiMeshInstance3D, Node3D, Shader, ShaderMaterial,
-    StandardMaterial3D, SurfaceTool,
-};
+use godot::classes::{Material, MeshInstance3D, Node3D, Shader, ShaderMaterial, SurfaceTool};
 use godot::prelude::*;
 
-use super::models;
 use crate::content::ContentLibrary;
 use crate::net::protocol::DungeonInfo;
 
 pub const WATER: u8 = 1;
 pub const LAVA: u8 = 15;
 const CHUNK: usize = 32;
-const COAST_DEPTH: f32 = 0.35;
 
 /// Texture used for each terrain code sent by the server.
 pub const TERRAIN_TEXTURES: [&str; 18] = [
@@ -44,38 +37,36 @@ pub const TERRAIN_TEXTURES: [&str; 18] = [
     "cobble",
 ];
 
-/// Minimap colors per terrain code.
+/// Relief-map palette shared by the inset and full world map.
 pub fn terrain_color(code: u8) -> Color {
-    match code {
-        0 => Color::from_rgb(0.36, 0.62, 0.30),
-        1 => Color::from_rgb(0.18, 0.38, 0.72),
-        2 => Color::from_rgb(0.86, 0.80, 0.55),
-        3 => Color::from_rgb(0.22, 0.42, 0.20),
-        4 => Color::from_rgb(0.62, 0.52, 0.36),
-        5 => Color::from_rgb(0.48, 0.46, 0.42),
-        6 => Color::from_rgb(0.12, 0.12, 0.14),
-        7 => Color::from_rgb(0.35, 0.32, 0.29),
-        8 => Color::from_rgb(0.3, 0.8, 0.9),
-        9 => Color::from_rgb(0.7, 0.5, 0.2),
-        10 => Color::from_rgb(0.92, 0.94, 0.98),
-        11 => Color::from_rgb(0.3, 0.38, 0.22),
-        12 => Color::from_rgb(0.25, 0.22, 0.21),
-        13 => Color::from_rgb(0.62, 0.6, 0.56),
-        14 => Color::from_rgb(0.72, 0.36, 0.26),
-        15 => Color::from_rgb(1.0, 0.4, 0.05),
-        16 => Color::from_rgb(0.7, 0.66, 0.6),
-        17 => Color::from_rgb(0.3, 0.28, 0.26),
-        _ => Color::MAGENTA,
-    }
+    let (r, g, b) = match code {
+        0 => (116, 145, 85),
+        1 => (37, 65, 77),
+        2 => (191, 157, 110),
+        3 => (62, 89, 72),
+        4 => (198, 165, 111),
+        5 => (119, 108, 99),
+        6 => (34, 39, 43),
+        7 => (83, 79, 74),
+        8 => (146, 185, 193),
+        9 => (170, 127, 69),
+        10 => (218, 228, 223),
+        11 => (76, 110, 97),
+        12 => (126, 87, 77),
+        13 => (194, 179, 150),
+        14 => (135, 91, 73),
+        15 => (164, 60, 39),
+        16 => (234, 196, 124),
+        17 => (141, 122, 102),
+        _ => return Color::MAGENTA,
+    };
+    Color::from_rgba8(r, g, b, 255)
 }
 
 const WATER_SHADER: &str = r#"
 shader_type spatial;
 render_mode blend_mix, cull_back, specular_schlick_ggx;
-uniform vec3 deep : source_color = vec3(0.04, 0.16, 0.26);
-uniform vec3 shallow : source_color = vec3(0.12, 0.42, 0.5);
-uniform vec3 foam : source_color = vec3(0.85, 0.92, 0.95);
-uniform sampler2D ripples : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D river : source_color, filter_linear_mipmap, repeat_enable;
 varying float wave;
 void vertex() {
     float t = TIME;
@@ -85,14 +76,9 @@ void vertex() {
 }
 void fragment() {
     vec2 uv = UV;
-    vec3 n1 = texture(ripples, uv + vec2(TIME * 0.012, TIME * 0.008)).rgb;
-    vec3 n2 = texture(ripples, uv * 1.7 - vec2(TIME * 0.01, TIME * 0.016)).rgb;
-    NORMAL_MAP = normalize(mix(n1, n2, 0.5));
-    NORMAL_MAP_DEPTH = 0.6;
-    float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 5.0);
-    vec3 col = mix(deep, shallow, 0.35 + 0.3 * wave);
-    col = mix(col, foam, smoothstep(0.85, 1.0, wave) * 0.15);
-    ALBEDO = col + fres * 0.25;
+    vec2 shift = vec2(sin(uv.y * 8.0 + TIME * 0.8) * 0.012, -TIME * 0.021);
+    vec3 paint = texture(river, uv * 1.6 + shift).rgb;
+    ALBEDO = paint * (0.9 + wave * 0.10);
     ROUGHNESS = 0.06;
     METALLIC = 0.0;
     SPECULAR = 0.8;
@@ -119,45 +105,15 @@ fn shade(x: usize, y: usize) -> f32 {
     0.9 + ((h >> 16) & 0xFF) as f32 / 255.0 * 0.16
 }
 
-fn rand01(i: usize, salt: u32) -> f32 {
-    let h = (i as u32).wrapping_mul(2_654_435_761) ^ salt.wrapping_mul(40_503);
-    let h = (h ^ (h >> 15)).wrapping_mul(2_246_822_519);
-    ((h ^ (h >> 13)) & 0xFFFF) as f32 / 65535.0
-}
-
 pub fn in_dungeon(dungeons: &[DungeonInfo], x: usize, y: usize) -> bool {
     dungeons
         .iter()
         .any(|d| x >= d.x && y >= d.y && x < d.x + d.size && y < d.y + d.size)
 }
 
-/// A small tuft of grass blades for instancing.
-fn tuft() -> Gd<Mesh> {
-    let mut st = SurfaceTool::new_gd();
-    st.begin(PrimitiveType::TRIANGLES);
-    for k in 0..5 {
-        let a = k as f32 / 5.0 * std::f32::consts::TAU + 0.3;
-        let (dx, dz) = (a.cos(), a.sin());
-        let lean = Vector3::new(dx * 0.12, 0.0, dz * 0.12);
-        let side = Vector3::new(-dz, 0.0, dx) * 0.035;
-        let h = 0.28 + (k as f32 * 0.37).sin().abs() * 0.18;
-        let base = Vector3::new(dx * 0.05, 0.0, dz * 0.05);
-        for (p, c) in [
-            (base - side, 0.55),
-            (base + side, 0.55),
-            (base + lean + Vector3::new(0.0, h, 0.0), 1.0),
-        ] {
-            st.set_color(Color::from_rgb(c, c, c));
-            st.set_normal(Vector3::UP);
-            st.set_uv(Vector2::new(0.5, 1.0 - c));
-            st.add_vertex(p);
-        }
-    }
-    st.commit().unwrap().upcast()
-}
-
 pub struct Terrain {
     t: f32,
+    water_shader: Gd<Shader>,
 }
 
 impl Terrain {
@@ -177,37 +133,17 @@ impl Terrain {
                 codes[y as usize * size + x as usize]
             }
         };
-        let mats: Vec<Gd<StandardMaterial3D>> = TERRAIN_TEXTURES
-            .iter()
-            .map(|t| {
-                let mut m = lib
-                    .material(t, Color::WHITE, 1.0, true)
-                    .duplicate_resource();
-                m.set_cull_mode(CullMode::DISABLED);
-                m
-            })
+        let mats: Vec<_> = (0..TERRAIN_TEXTURES.len())
+            .map(|code| lib.scenery().terrain(code))
             .collect();
         let mut lava_shader = Shader::new_gd();
         lava_shader.set_code(LAVA_SHADER);
         let mut lava_mat = ShaderMaterial::new_gd();
         lava_mat.set_shader(&lava_shader);
-        if let Some(t) = lib.texture("lava") {
-            lava_mat.set_shader_parameter("lava", &t.to_variant());
-        }
-
-        let grass_mesh = tuft();
-        let mut grass_mat = StandardMaterial3D::new_gd();
-        grass_mat.set_flag(
-            godot::classes::base_material_3d::Flags::ALBEDO_FROM_VERTEX_COLOR,
-            true,
-        );
-        grass_mat.set_cull_mode(CullMode::DISABLED);
-        grass_mat.set_roughness(0.9);
-        let mut parapets: Vec<Transform3D> = Vec::new();
+        lava_mat.set_shader_parameter("lava", &lib.scenery().ground_texture(13).to_variant());
 
         for cy in (0..size).step_by(CHUNK) {
             for cx in (0..size).step_by(CHUNK) {
-                let mut grass: Vec<(Transform3D, Color)> = Vec::new();
                 for (code, mat) in mats.iter().enumerate() {
                     let code = code as u8;
                     if code == WATER || code == 6 {
@@ -244,104 +180,36 @@ impl Terrain {
                             ] {
                                 v(&mut st, vx, vy);
                             }
-                            // Grass and flowers on green ground.
-                            let i = y * size + x;
-                            if matches!(c, 0 | 3 | 11) {
-                                let n = if c == 3 { 2 } else { 3 };
-                                for k in 0..n {
-                                    let gx = fx + rand01(i, 10 + k) * 0.95;
-                                    let gz = fy + rand01(i, 20 + k) * 0.95;
-                                    let s = 0.4 + rand01(i, 30 + k) * 0.4;
-                                    let tint = match c {
-                                        11 => Color::from_rgb(0.35, 0.45, 0.2),
-                                        3 => Color::from_rgb(0.25, 0.45, 0.18),
-                                        _ => Color::from_rgb(
-                                            0.42 + rand01(i, 40 + k) * 0.15,
-                                            0.68,
-                                            0.28,
-                                        ),
-                                    };
-                                    grass.push((
-                                        models::trs(
-                                            Vector3::new(gx, height(gx, gz) - 0.02, gz),
-                                            rand01(i, 50 + k) * std::f32::consts::TAU,
-                                            Vector3::new(s, s * (0.8 + rand01(i, 60 + k) * 0.6), s),
-                                        ),
-                                        tint,
-                                    ));
-                                }
-                                if c == 0 && rand01(i, 70) > 0.93 {
-                                    let gx = fx + rand01(i, 71);
-                                    let gz = fy + rand01(i, 72);
-                                    let flower = [
-                                        Color::from_rgb(1.0, 0.9, 0.3),
-                                        Color::from_rgb(0.9, 0.4, 0.6),
-                                        Color::from_rgb(0.6, 0.6, 1.0),
-                                        Color::from_rgb(1.0, 1.0, 1.0),
-                                    ][(rand01(i, 73) * 3.99) as usize];
-                                    grass.push((
-                                        models::trs(
-                                            Vector3::new(gx, height(gx, gz), gz),
-                                            0.0,
-                                            Vector3::new(0.5, 1.4, 0.5),
-                                        ),
-                                        flower * 2.0,
-                                    ));
-                                }
-                            }
                             // Coast walls where land meets water.
                             let (ix, iy) = (x as i64, y as i64);
+                            let shore = |ax: f32, az: f32| Vector3::new(ax, height(ax, az), az);
                             let walls = [
-                                (
-                                    at(ix, iy - 1),
-                                    Vector3::new(fx, 0.0, fy),
-                                    Vector3::new(fx + 1.0, 0.0, fy),
-                                    Vector3::FORWARD,
-                                ),
+                                (at(ix, iy - 1), shore(fx, fy), shore(fx + 1.0, fy)),
                                 (
                                     at(ix, iy + 1),
-                                    Vector3::new(fx, 0.0, fy + 1.0),
-                                    Vector3::new(fx + 1.0, 0.0, fy + 1.0),
-                                    Vector3::BACK,
+                                    shore(fx, fy + 1.0),
+                                    shore(fx + 1.0, fy + 1.0),
                                 ),
-                                (
-                                    at(ix - 1, iy),
-                                    Vector3::new(fx, 0.0, fy),
-                                    Vector3::new(fx, 0.0, fy + 1.0),
-                                    Vector3::LEFT,
-                                ),
+                                (at(ix - 1, iy), shore(fx, fy), shore(fx, fy + 1.0)),
                                 (
                                     at(ix + 1, iy),
-                                    Vector3::new(fx + 1.0, 0.0, fy),
-                                    Vector3::new(fx + 1.0, 0.0, fy + 1.0),
-                                    Vector3::RIGHT,
+                                    shore(fx + 1.0, fy),
+                                    shore(fx + 1.0, fy + 1.0),
                                 ),
                             ];
-                            for (n, a, b, normal) in walls {
+                            for (n, a, b) in walls {
                                 if n != WATER {
                                     continue;
                                 }
-                                if c == 16 {
-                                    // Bridge parapet along the water side.
-                                    let mid = (a + b) * 0.5 - normal * 0.12;
-                                    let along = b - a;
-                                    parapets.push(Transform3D::new(
-                                        Basis::from_cols(
-                                            along,
-                                            Vector3::UP,
-                                            along.cross(Vector3::UP),
-                                        ),
-                                        Vector3::new(mid.x, height(mid.x, mid.z) + 0.3, mid.z),
-                                    ));
-                                }
-                                let down = Vector3::new(0.0, -COAST_DEPTH, 0.0);
+                                let foot = |p: Vector3| Vector3::new(p.x, -0.28, p.z);
+                                let (af, bf) = (foot(a), foot(b));
                                 for (p, uv) in [
                                     (a, Vector2::new(0.0, 0.0)),
                                     (b, Vector2::new(0.5, 0.0)),
-                                    (b + down, Vector2::new(0.5, COAST_DEPTH * 0.5)),
+                                    (bf, Vector2::new(0.5, 0.5)),
                                     (a, Vector2::new(0.0, 0.0)),
-                                    (b + down, Vector2::new(0.5, COAST_DEPTH * 0.5)),
-                                    (a + down, Vector2::new(0.0, COAST_DEPTH * 0.5)),
+                                    (bf, Vector2::new(0.5, 0.5)),
+                                    (af, Vector2::new(0.0, 0.5)),
                                 ] {
                                     st.set_color(Color::from_rgb(0.7, 0.66, 0.6));
                                     st.set_uv(uv);
@@ -367,25 +235,6 @@ impl Terrain {
                         root.add_child(&mi);
                     }
                 }
-                if !grass.is_empty() {
-                    let mut mm = MultiMesh::new_gd();
-                    mm.set_transform_format(TransformFormat::TRANSFORM_3D);
-                    mm.set_use_colors(true);
-                    mm.set_mesh(&grass_mesh);
-                    mm.set_instance_count(grass.len() as i32);
-                    for (k, (tf, c)) in grass.iter().enumerate() {
-                        mm.set_instance_transform(k as i32, *tf);
-                        mm.set_instance_color(k as i32, *c);
-                    }
-                    let mut mmi = MultiMeshInstance3D::new_alloc();
-                    mmi.set_multimesh(&mm);
-                    mmi.set_material_override(&grass_mat.clone().upcast::<Material>());
-                    mmi.set_cast_shadows_setting(ShadowCastingSetting::OFF);
-                    mmi.set_visibility_range_end(55.0);
-                    mmi.set_visibility_range_end_margin(8.0);
-                    mmi.set_visibility_range_fade_mode(VisibilityRangeFadeMode::SELF);
-                    root.add_child(&mmi);
-                }
             }
         }
 
@@ -394,9 +243,7 @@ impl Terrain {
         shader.set_code(WATER_SHADER);
         let mut water = ShaderMaterial::new_gd();
         water.set_shader(&shader);
-        if let Some(n) = lib.normal_map("water") {
-            water.set_shader_parameter("ripples", &n.to_variant());
-        }
+        water.set_shader_parameter("river", &lib.scenery().ground_texture(1).to_variant());
         let mut ocean_mesh = SurfaceTool::new_gd();
         ocean_mesh.begin(PrimitiveType::TRIANGLES);
         let mut any = false;
@@ -437,25 +284,16 @@ impl Terrain {
                 root.add_child(&ocean);
             }
         }
-        if !parapets.is_empty() {
-            let mut mm = MultiMesh::new_gd();
-            mm.set_transform_format(TransformFormat::TRANSFORM_3D);
-            mm.set_mesh(&models::cube(Vector3::new(1.0, 0.6, 0.25)));
-            mm.set_instance_count(parapets.len() as i32);
-            for (k, tf) in parapets.iter().enumerate() {
-                mm.set_instance_transform(k as i32, *tf);
-            }
-            let mut mmi = MultiMeshInstance3D::new_alloc();
-            mmi.set_multimesh(&mm);
-            mmi.set_material_override(
-                &lib.material_world("stone_blocks", Color::from_rgb(0.75, 0.7, 0.62), 0.45)
-                    .upcast::<Material>(),
-            );
-            root.add_child(&mmi);
-        }
-        let _ = Feature::EMISSION;
         parent.add_child(&root);
-        Terrain { t: 0.0 }
+        Terrain {
+            t: 0.0,
+            water_shader: shader,
+        }
+    }
+
+    pub(super) fn show_water_from_both_sides(&mut self) {
+        self.water_shader
+            .set_code(&WATER_SHADER.replace("cull_back", "cull_disabled"));
     }
 
     pub fn update(&mut self, delta: f32) {

@@ -4,8 +4,8 @@ use godot::classes::{CanvasLayer, PanelContainer, VBoxContainer};
 use godot::prelude::*;
 
 use super::settings::SettingsPanel;
-use super::theme::serif;
 use super::{button, label, panel, push, UiEvent, UiQueue, SCREEN_H, SCREEN_W};
+use crate::i18n::tr;
 use crate::settings::Settings;
 
 pub struct PauseMenu {
@@ -21,22 +21,49 @@ impl PauseMenu {
             0.95,
         );
         let mut v = VBoxContainer::new_alloc();
-        v.add_theme_constant_override("separation", 10);
-        let mut title = label("Game", 26);
-        title.add_theme_font_override("font", &serif());
+        v.add_theme_constant_override("separation", 4);
+        let title = label("Game", 18);
         v.add_child(&title);
-        for (text, ev) in [("Resume", 0), ("Settings", 1), ("Log out", 2), ("Quit", 3)] {
-            let mut b = button(text);
-            b.set_custom_minimum_size(Vector2::new(0.0, 44.0));
-            b.add_theme_font_size_override("font_size", 18);
+        // Everything you can open, with the key that also opens it.
+        for (text, key, ev) in [
+            ("Resume", "", 0u8),
+            ("Inventory", "I", 1),
+            ("Character", "K", 2),
+            ("Spellbook", "B", 3),
+            ("Journal", "L", 4),
+            ("Crafting", "C", 5),
+            ("World map", "M", 6),
+            ("Pets", "H", 7),
+            ("Reputation", "J", 8),
+            ("Settings", "", 9),
+            ("Log out", "", 10),
+            ("Quit", "", 11),
+        ] {
+            let mut b = button("");
+            let caption = if key.is_empty() {
+                tr(text)
+            } else {
+                format!("{}    {key}", tr(text))
+            };
+            b.set_text(&caption);
+            b.set_text_alignment(godot::global::HorizontalAlignment::LEFT);
+            b.set_custom_minimum_size(Vector2::new(0.0, 32.0));
             let qc = q.clone();
             b.signals().pressed().connect(move || {
                 push(
                     &qc,
                     match ev {
                         0 => UiEvent::Resume,
-                        1 => UiEvent::MenuSettings,
-                        2 => UiEvent::Logout,
+                        1 => UiEvent::ToggleInventory,
+                        2 => UiEvent::Menu("char"),
+                        3 => UiEvent::Menu("spells"),
+                        4 => UiEvent::Menu("journal"),
+                        5 => UiEvent::ToggleCrafting,
+                        6 => UiEvent::ToggleMap,
+                        7 => UiEvent::Menu("pets"),
+                        8 => UiEvent::Menu("rep"),
+                        9 => UiEvent::MenuSettings,
+                        10 => UiEvent::Logout,
                         _ => UiEvent::Quit,
                     },
                 )
@@ -59,6 +86,12 @@ impl PauseMenu {
         let on = !self.visible();
         self.root.set_visible(on);
         self.settings.show(false);
+        if on {
+            self.root.reset_size();
+            let size = self.root.get_size();
+            let view = self.root.get_viewport_rect().size;
+            self.root.set_position((view - size) / 2.0);
+        }
     }
 
     pub fn show_settings(&mut self) {

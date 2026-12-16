@@ -11,7 +11,7 @@ use godot::classes::light_3d::Param;
 
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{
-    Label3D, Material, Mesh, MultiMesh, MultiMeshInstance3D, Node3D, OmniLight3D,
+    Label3D, Material, Mesh, MeshInstance3D, MultiMesh, MultiMeshInstance3D, Node3D, OmniLight3D,
     StandardMaterial3D,
 };
 use godot::prelude::*;
@@ -32,6 +32,13 @@ pub struct Town {
     lanterns: Gd<StandardMaterial3D>,
     hands: Vec<(Gd<Node3D>, f32)>,
     night: f32,
+    occluders: Vec<Occluder>,
+}
+
+struct Occluder {
+    mesh: Gd<MeshInstance3D>,
+    bounds: Aabb,
+    transparency: f32,
 }
 
 pub(super) struct Ctx<'a> {
@@ -63,7 +70,8 @@ impl Ctx<'_> {
     pub(super) fn mat(&self, tex: &str, color: &str, uv: f32) -> Gd<StandardMaterial3D> {
         match tex {
             "plaster" | "timber" | "wood" | "stone_blocks" | "sandstone" | "marble" | "stone"
-            | "moss" => {
+            | "moss" | "basalt_wall" | "basalt_roof" | "roof_tiles" | "slate" | "roof"
+            | "copper_roof" => {
                 let scale = match tex {
                     "timber" => 0.33,
                     "stone_blocks" | "sandstone" => 0.4,
@@ -75,6 +83,20 @@ impl Ctx<'_> {
             _ => self.lib.material(tex, parse_color(color), uv, false),
         }
     }
+    pub(super) fn painted_prop(&mut self, index: usize, pos: Vector3, size: Vector2) {
+        let part = self.lib.scenery().prop(index, size);
+        let mut sprite = self.add(part.mesh, &part.material, at(pos) * part.local);
+        sprite.set_cast_shadows_setting(ShadowCastingSetting::OFF);
+    }
+
+    fn panel(&mut self, mat: &Gd<StandardMaterial3D>, pos: Vector3, yaw: f32, size: Vector2) {
+        self.add(
+            self.lib.scenery().module_mesh(),
+            mat,
+            trs(pos, yaw, Vector3::new(size.x, size.y, 1.0)),
+        );
+    }
+
     pub(super) fn lamp(&mut self, pos: Vector3, color: Color, range: f32) {
         let mut l = models::light(color, 0.0, range);
         l.set_position(pos);
@@ -109,7 +131,7 @@ fn wall_texture(style: &str) -> &'static str {
     match style {
         "timber" => "timber",
         "nordic" | "stilts" => "wood",
-        "basalt" => "stone_blocks",
+        "basalt" => "basalt_wall",
         "sandstone" => "sandstone",
         _ => "plaster",
     }
@@ -118,7 +140,8 @@ fn wall_texture(style: &str) -> &'static str {
 fn roof_texture(style: &str) -> &'static str {
     match style {
         "capital" => "roof_tiles",
-        "nordic" | "basalt" => "slate",
+        "nordic" => "slate",
+        "basalt" => "basalt_roof",
         "sandstone" => "sandstone",
         _ => "roof",
     }
@@ -214,26 +237,55 @@ fn house(
             at(center + Vector3::new(0.0, -0.4, 0.0)),
         );
     }
-    ctx.add(
-        cube(Vector3::new(w, hgt, d)),
-        &wall,
-        at(center + Vector3::new(0.0, lift + hgt / 2.0 + 0.2, 0.0)),
-    );
-    // Cornice band between floors in the capital.
-    if s.style == "capital" && floors > 1 {
-        let trim = ctx.mat("plaster", "#f4efe4", 0.5);
-        for f in 1..floors {
-            ctx.add(
-                cube(Vector3::new(w + 0.08, 0.08, d + 0.08)),
-                &trim,
-                at(center + Vector3::new(0.0, 0.2 + f as f32 * FLOOR_H, 0.0)),
+    let wall_detail = ctx
+        .lib
+        .scenery()
+        .panel(if s.style == "timber" { 6 } else { 5 });
+    let trim = ctx
+        .lib
+        .scenery()
+        .panel(if s.style == "timber" { 7 } else { 4 });
+    for side in 0..4 {
+        let (origin, yaw) = door_pos(center, w, d, side);
+        let basis = Basis::from_axis_angle(Vector3::UP, yaw);
+        let span = if side % 2 == 0 { w } else { d };
+        let face = origin + Vector3::UP * (lift + 0.2);
+        // Each storey is a wall plane shared by that floor's windows and trim.
+        for floor in 0..floors {
+            let from = floor as f32 * FLOOR_H;
+            let height = if floor + 1 == floors {
+                FLOOR_H + 0.3
+            } else {
+                FLOOR_H
+            };
+            ctx.panel(
+                &wall,
+                face + Vector3::UP * (from + height / 2.0),
+                yaw,
+                Vector2::new(span, height),
             );
+            if floor > 0 {
+                ctx.panel(
+                    &trim,
+                    face + basis.col_c() * 0.018 + Vector3::UP * from,
+                    yaw,
+                    Vector2::new(span, 0.20),
+                );
+            }
+        }
+        for offset in [-1.0, 1.0] {
+            let corner = face
+                + basis.col_a() * offset * (span / 2.0 - 0.105)
+                + basis.col_c() * 0.018
+                + Vector3::UP * (hgt / 2.0);
+            ctx.panel(&wall_detail, corner, yaw, Vector2::new(0.26, hgt));
         }
     }
     let top = center.y + lift + hgt + 0.2;
     let roof_mat = {
         let mut m = ctx
-            .mat(roof_texture(&s.style), &s.roof, 1.0)
+            .lib
+            .material(roof_texture(&s.style), parse_color(&s.roof), 1.0, false)
             .duplicate_resource();
         m.set_cull_mode(CullMode::DISABLED);
         m
@@ -265,15 +317,16 @@ fn house(
         };
         let rh = (rd * 0.55).clamp(0.9, 3.2) * if s.style == "nordic" { 1.3 } else { 1.0 };
         let yaw = if along_x { 0.0 } else { FRAC_PI_2 };
-        ctx.add(
-            gable_roof(rw, rd, rh),
-            &roof_mat,
-            trs(
-                Vector3::new(center.x, top - 0.02, center.z),
-                yaw,
-                Vector3::ONE,
-            ),
-        );
+        let mut roof = MeshInstance3D::new_alloc();
+        roof.set_mesh(&gable_roof(rw, rd, rh));
+        roof.set_surface_override_material(0, &roof_mat.clone().upcast::<Material>());
+        roof.set_surface_override_material(1, &wall.clone().upcast::<Material>());
+        roof.set_transform(trs(
+            Vector3::new(center.x, top - 0.02, center.z),
+            yaw,
+            Vector3::ONE,
+        ));
+        ctx.root.add_child(&roof);
         // Chimney on some roofs.
         if (s.x * 7 + s.y * 3) % 3 == 0 {
             let brick = ctx.mat("stone_blocks", "#8a5a48", 1.0);
@@ -290,17 +343,13 @@ fn house(
     }
     // Door and windows.
     let (dp, dyaw) = door_pos(center, w, d, s.door);
-    let door = ctx.mat("wood", "#5a3a22", 1.0);
-    ctx.add(
-        cube(Vector3::new(0.8, 1.55, 0.08)),
+    let door = ctx.lib.scenery().panel(2);
+    ctx.panel(
         &door,
-        trs(dp + Vector3::new(0.0, lift + 0.95, 0.0), dyaw, Vector3::ONE),
-    );
-    let frame = ctx.mat("stone_blocks", "#c8c0b0", 1.0);
-    ctx.add(
-        cube(Vector3::new(1.0, 0.12, 0.12)),
-        &frame,
-        trs(dp + Vector3::new(0.0, lift + 1.78, 0.0), dyaw, Vector3::ONE),
+        dp + Basis::from_axis_angle(Vector3::UP, dyaw).col_c() * 0.027
+            + Vector3::UP * (lift + 0.96),
+        dyaw,
+        Vector2::new(0.94, 1.58),
     );
     add_windows(
         ctx,
@@ -377,46 +426,13 @@ fn gothic_tower(
 }
 
 fn clock_face(ctx: &mut Ctx, pos: Vector3, yaw: f32, r: f32, astronomical: bool) {
-    let face = models::glow_material(
-        if astronomical {
-            Color::from_rgb(0.25, 0.4, 0.75)
-        } else {
-            Color::from_rgb(0.95, 0.92, 0.8)
-        },
-        0.5,
-    );
-    let gold = models::glow_material(Color::from_rgb(1.0, 0.78, 0.3), 0.8);
-    let basis = Basis::from_axis_angle(Vector3::UP, yaw)
-        * Basis::from_axis_angle(Vector3::RIGHT, FRAC_PI_2);
-    ctx.add(
-        cylinder(r, r, 0.06, 28),
-        &face,
-        Transform3D::new(basis, pos),
-    );
-    ctx.add(
-        models::torus(r * 0.92, r),
-        &gold,
-        Transform3D::new(
-            basis,
-            pos + Basis::from_axis_angle(Vector3::UP, yaw) * Vector3::new(0.0, 0.0, 0.03),
-        ),
-    );
-    if astronomical {
-        ctx.add(
-            models::torus(r * 0.5, r * 0.56),
-            &gold,
-            Transform3D::new(
-                basis,
-                pos + Basis::from_axis_angle(Vector3::UP, yaw) * Vector3::new(0.0, 0.0, 0.04),
-            ),
-        );
-        let sun = models::glow_material(Color::from_rgb(1.0, 0.85, 0.3), 2.0);
-        ctx.add(
-            sphere(0.1, 0.2, 10, 5),
-            &sun,
-            at(pos + Basis::from_axis_angle(Vector3::UP, yaw) * Vector3::new(0.0, r * 0.3, 0.06)),
-        );
-    }
+    let mut face = ctx.lib.scenery().panel(9);
+    face.set_albedo(if astronomical {
+        Color::from_rgb(0.73, 0.83, 1.0)
+    } else {
+        Color::WHITE
+    });
+    ctx.panel(&face, pos, yaw, Vector2::splat(r * 2.0));
     let dark = ctx.mat("steel", "#1a1a1a", 1.0);
     for (len, speed) in [(r * 0.55, 1.0), (r * 0.85, 12.0)] {
         let mut hand = Node3D::new_alloc();
@@ -475,36 +491,6 @@ fn statue(ctx: &mut Ctx, pos: Vector3, yaw: f32, scale: f32) {
     );
 }
 
-fn street_lamp(ctx: &mut Ctx, pos: Vector3) {
-    let iron = ctx.mat("steel", "#2a2a2c", 1.0);
-    ctx.add(
-        cylinder(0.05, 0.08, 2.6, 8),
-        &iron,
-        at(pos + Vector3::new(0.0, 1.3, 0.0)),
-    );
-    ctx.add(
-        cube(Vector3::new(0.5, 0.05, 0.05)),
-        &iron,
-        at(pos + Vector3::new(0.2, 2.55, 0.0)),
-    );
-    let lantern = ctx.lantern_mat.clone();
-    ctx.add(
-        cube(Vector3::new(0.22, 0.32, 0.22)),
-        &lantern,
-        at(pos + Vector3::new(0.42, 2.38, 0.0)),
-    );
-    ctx.add(
-        cylinder(0.0, 0.18, 0.15, 4),
-        &iron,
-        at(pos + Vector3::new(0.42, 2.6, 0.0)),
-    );
-    ctx.lamp(
-        pos + Vector3::new(0.42, 2.2, 0.0),
-        Color::from_rgb(1.0, 0.72, 0.38),
-        9.0,
-    );
-}
-
 fn build_structure(ctx: &mut Ctx, s: &Structure) {
     let base = base_height(s);
     let center = Vector3::new(
@@ -512,6 +498,24 @@ fn build_structure(ctx: &mut Ctx, s: &Structure) {
         base,
         s.y as f32 + s.h as f32 / 2.0,
     );
+    let detail = match s.kind.as_str() {
+        "stall" => Some((0, Vector2::new(2.6, 2.45))),
+        "well" => Some((1, Vector2::new(2.0, 2.4))),
+        "lamp" => Some((2, Vector2::new(1.05, 2.95))),
+        "table" => Some((3, Vector2::new(2.0, 1.4))),
+        _ => None,
+    };
+    if let Some((index, size)) = detail {
+        ctx.painted_prop(index, center, size);
+        if index == 2 {
+            ctx.lamp(
+                center + Vector3::UP * 2.4,
+                Color::from_rgb(1.0, 0.72, 0.38),
+                9.0,
+            );
+        }
+        return;
+    }
     match s.kind.as_str() {
         "house" | "shop" | "barracks" | "temple" | "tavern" | "smithy" | "hut" => {
             let floors = s.floors.max(1);
@@ -732,7 +736,7 @@ fn build_structure(ctx: &mut Ctx, s: &Structure) {
         }
         "cathedral" => {
             let wall = ctx.mat("stone_blocks", &s.wall, 0.5);
-            let copper = ctx.mat("slate", "#5a9a7a", 1.0);
+            let copper = ctx.mat("copper_roof", "#8dbca7", 1.0);
             let (w, d) = (s.w as f32 - 0.1, s.h as f32 - 0.1);
             let hgt = 10.0;
             ctx.add(
@@ -907,98 +911,7 @@ fn build_structure(ctx: &mut Ctx, s: &Structure) {
                 trs(dp + Vector3::new(0.0, 0.85, 0.0), dyaw, Vector3::ONE),
             );
         }
-        "stall" => {
-            let wood = ctx.mat("wood", &s.wall, 1.0);
-            let cloth = {
-                let mut m = ctx.mat("cloth", &s.roof, 1.0).duplicate_resource();
-                m.set_cull_mode(CullMode::DISABLED);
-                m
-            };
-            let (w, d) = (s.w as f32, s.h as f32);
-            ctx.add(
-                cube(Vector3::new(w - 0.2, 0.9, d - 0.2)),
-                &wood,
-                at(center + Vector3::new(0.0, 0.45, 0.0)),
-            );
-            for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                ctx.add(
-                    cube(Vector3::new(0.08, 2.2, 0.08)),
-                    &wood,
-                    at(center + Vector3::new(x * (w / 2.0 - 0.1), 1.1, z * (d / 2.0 - 0.1))),
-                );
-            }
-            ctx.add(
-                gable_roof(w + 0.3, d + 0.5, 0.5),
-                &cloth,
-                at(center + Vector3::new(0.0, 2.2, 0.0)),
-            );
-            let goods = ["#c03030", "#e0b030", "#40a040", "#e08030"];
-            for (k, g) in goods.iter().enumerate() {
-                ctx.add(
-                    sphere(0.12, 0.24, 10, 5),
-                    &ctx.mat("cloth", g, 1.0),
-                    at(center + Vector3::new(-w / 2.0 + 0.4 + k as f32 * 0.35, 0.98, 0.0)),
-                );
-            }
-        }
         "monument" => statue(ctx, center, 0.0, 1.6),
-        "well" => {
-            let stone = ctx.mat("stone_blocks", "#8a8a88", 1.0);
-            let wood = ctx.mat("wood", "#6a4a30", 1.0);
-            ctx.add(
-                cylinder(0.55, 0.6, 0.8, 18),
-                &stone,
-                at(center + Vector3::new(0.0, 0.4, 0.0)),
-            );
-            ctx.add(
-                cylinder(0.45, 0.45, 0.05, 18),
-                &ctx.mat("water", "#406080", 1.0),
-                at(center + Vector3::new(0.0, 0.7, 0.0)),
-            );
-            for x in [-0.5, 0.5] {
-                ctx.add(
-                    cube(Vector3::new(0.1, 1.8, 0.1)),
-                    &wood,
-                    at(center + Vector3::new(x, 0.9, 0.0)),
-                );
-            }
-            ctx.add(
-                gable_roof(1.4, 1.1, 0.45),
-                &ctx.mat(roof_texture(&s.style), "#8a4a30", 1.0),
-                at(center + Vector3::new(0.0, 1.8, 0.0)),
-            );
-        }
-        "lamp" => street_lamp(ctx, center),
-        "table" => {
-            let wood = ctx.mat("wood", "#8a6a48", 1.0);
-            ctx.add(
-                cube(Vector3::new(1.4, 0.08, 0.7)),
-                &wood,
-                at(center + Vector3::new(0.0, 0.75, 0.0)),
-            );
-            for (x, z) in [(-0.6, -0.28), (0.6, -0.28), (-0.6, 0.28), (0.6, 0.28)] {
-                ctx.add(
-                    cube(Vector3::new(0.07, 0.75, 0.07)),
-                    &wood,
-                    at(center + Vector3::new(x, 0.37, z)),
-                );
-            }
-            for z in [-0.65, 0.65] {
-                ctx.add(
-                    cube(Vector3::new(1.4, 0.06, 0.28)),
-                    &wood,
-                    at(center + Vector3::new(0.0, 0.45, z)),
-                );
-            }
-            let mug = ctx.mat("steel", "#a08060", 1.0);
-            for x in [-0.4, 0.1, 0.45] {
-                ctx.add(
-                    cylinder(0.06, 0.06, 0.15, 10),
-                    &mug,
-                    at(center + Vector3::new(x, 0.86, 0.1)),
-                );
-            }
-        }
         "kings_bridge" => {
             let stone = ctx.mat("stone_blocks", "#b8ac98", 0.5);
             let roof = ctx.mat("slate", "#2a2a32", 1.0);
@@ -1155,9 +1068,7 @@ impl Town {
         let mut root = Node3D::new_alloc();
         root.set_name("Towns");
         parent.add_child(&root);
-        let mut window_mat = lib
-            .material("window", Color::WHITE, 1.0, false)
-            .duplicate_resource();
+        let mut window_mat = lib.scenery().panel(0);
         window_mat.set_feature(Feature::EMISSION, true);
         window_mat.set_emission(Color::from_rgb(1.0, 0.7, 0.35));
         window_mat.set_emission_energy_multiplier(0.0);
@@ -1194,7 +1105,9 @@ impl Town {
             }
         }
         let wall_mat = lib.material_world("stone_blocks", Color::from_rgb(0.75, 0.72, 0.66), 0.4);
-        let window_mesh = cube(Vector3::new(0.42, 0.62, 0.05));
+        let mut window_mesh = godot::classes::QuadMesh::new_gd();
+        window_mesh.set_size(Vector2::new(0.65, 0.66));
+        let window_mesh = window_mesh.upcast::<Mesh>();
         let Ctx {
             mut root,
             windows,
@@ -1221,19 +1134,21 @@ impl Town {
             true,
         );
         multimesh(&mut root, &window_mesh, &window_mat, &windows, false);
-        // Shutters frame the windows.
-        let shutter = lib.material("wood", Color::from_rgb(0.35, 0.45, 0.35), 1.0, false);
-        let shutters: Vec<Transform3D> = windows
-            .iter()
-            .flat_map(|tf| [-0.3f32, 0.3].map(|x| *tf * at(Vector3::new(x, 0.0, -0.01))))
+        let occluders = root
+            .get_children()
+            .iter_shared()
+            .filter_map(|node| node.try_cast::<MeshInstance3D>().ok())
+            .filter_map(|mesh| {
+                let bounds = mesh.get_global_transform() * mesh.get_aabb();
+                (bounds.size.y > 0.30 && bounds.size.x.max(bounds.size.z) > 0.80).then(|| {
+                    Occluder {
+                        mesh,
+                        bounds: bounds.grow(0.25),
+                        transparency: 0.0,
+                    }
+                })
+            })
             .collect();
-        multimesh(
-            &mut root,
-            &cube(Vector3::new(0.16, 0.64, 0.04)),
-            &shutter,
-            &shutters,
-            false,
-        );
         Town {
             spinners,
             flames,
@@ -1243,6 +1158,33 @@ impl Town {
             lanterns: lantern_mat,
             hands,
             night: -1.0,
+            occluders,
+        }
+    }
+
+    /// Fade only town meshes in front of the player along the orthographic view axis.
+    pub fn reveal_actors(&mut self, positions: &[Vector3], view_axis: Vector3, delta: f32) {
+        let ray = view_axis * 32.0;
+        for occluder in &mut self.occluders {
+            let blocks = positions.iter().any(|pos| {
+                [0.7, 1.65].into_iter().any(|height| {
+                    let point = *pos + Vector3::UP * height;
+                    occluder.bounds.intersects_segment(point, point + ray)
+                })
+            });
+            let target = if blocks { 0.88 } else { 0.0 };
+            let current = occluder.transparency;
+            let difference = target - current;
+            if difference != 0.0 {
+                let blend = delta * if blocks { 12.0 } else { 5.0 };
+                let next = if difference.abs() < 0.012 {
+                    target
+                } else {
+                    current + difference * blend.min(1.0)
+                };
+                occluder.mesh.set_transparency(next);
+                occluder.transparency = next;
+            }
         }
     }
 

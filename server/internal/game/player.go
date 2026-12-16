@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"strconv"
 
 	"github.com/villetacore/wildforge/server/internal/i18n"
 	"github.com/villetacore/wildforge/server/internal/protocol"
+	"github.com/villetacore/wildforge/server/internal/world"
 )
 
 type Player struct {
@@ -87,6 +89,20 @@ func (g *Game) join(ev event) {
 			g.refreshGear(s.G)
 		}
 	}
+	if ch.WorldLayout < world.LayoutVersion {
+		ch.WorldLayout = world.LayoutVersion
+		ch.X, ch.Y = g.world.SpawnX, g.world.SpawnY
+		// Town stones keep their original order. Individual wilderness sites
+		// moved, and an old positional index could unlock the wrong stone.
+		towns := min(len(g.world.Towns), len(g.world.Waystones))
+		attuned := ch.Waystones[:0]
+		for _, stone := range ch.Waystones {
+			if stone >= 0 && stone < towns {
+				attuned = append(attuned, stone)
+			}
+		}
+		ch.Waystones = attuned
+	}
 	if !g.world.Free(ch.X, ch.Y) || (ch.X == 0 && ch.Y == 0) {
 		ch.X, ch.Y = g.world.SpawnX, g.world.SpawnY
 	}
@@ -108,7 +124,7 @@ func (g *Game) join(ev event) {
 	for _, d := range g.world.Dungeons {
 		p.send(protocol.DungeonPatch{T: "dungeon", Index: d.Index, X: d.X0, Y: d.Y0, Size: d.Size, Terrain: g.world.EncodeRect(d.X0, d.Y0, d.Size), Portals: g.world.Portals})
 	}
-	p.system(fmt.Sprintf("Welcome to Wildforge, %s! WASD move · right mouse drag rotates the camera · click to target · Space attack · R F G T Z X spells · E talk/interact.", p.Name))
+	p.system(fmt.Sprintf("Welcome to Wildforge, %s! WASD move along tile axes · wheel zoom · LMB/RMB attack · Space jump · R F G T Z X spells · E talk/interact.", p.Name))
 	log.Printf("%s joined", p.Name)
 	g.players[p.ID] = p
 	g.broadcastSystem(p.Name + " entered the world")
@@ -176,6 +192,9 @@ func (g *Game) input(p *Player, m protocol.ClientMsg) {
 		g.chat(p, m.Text)
 	case "use":
 		g.useItem(p, m.Index)
+	case "swap":
+		to, _ := strconv.Atoi(m.Opt)
+		g.swapItems(p, m.Index, to)
 	case "potion":
 		g.quickPotion(p)
 	case "drop":

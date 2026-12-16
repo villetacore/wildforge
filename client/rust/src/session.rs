@@ -161,14 +161,39 @@ impl Session {
                     c = c.lerp(*zc, 0.25);
                 }
             }
-            if let Some(r) = self.catalog.resource(self.nodes[i]) {
-                c = if matches!(r.model.as_str(), "tree" | "pine" | "palm" | "deadtree") {
-                    c.darkened(0.3)
+            let (x, y) = (i % n, i / n);
+            if code == 1 {
+                let shores = [
+                    (x.wrapping_sub(1), y),
+                    (x + 1, y),
+                    (x, y.wrapping_sub(1)),
+                    (x, y + 1),
+                ];
+                if shores
+                    .into_iter()
+                    .any(|(sx, sy)| sx < n && sy < n && self.terrain[sy * n + sx] != 1)
+                {
+                    c = c.lightened(0.10);
+                }
+            } else if matches!(code, 0 | 2 | 3 | 5 | 10..=12)
+                && self.heights.len() == (n + 1) * (n + 1)
+            {
+                let h = y * (n + 1) + x;
+                let slope = self.heights[h + 1] + self.heights[h + n + 1] - self.heights[h] * 2.0;
+                let relief = f64::from((slope * 0.044).clamp(-0.15, 0.14));
+                c = if relief > 0.0 {
+                    c.lightened(relief)
                 } else {
-                    parse_color(&r.color).darkened(0.2)
+                    c.darkened(-relief)
                 };
             }
-            let (x, y) = (i % n, i / n);
+            if self
+                .catalog
+                .resource(self.nodes[i])
+                .is_some_and(|r| matches!(r.model.as_str(), "tree" | "pine" | "palm" | "deadtree"))
+            {
+                c = c.darkened(0.10);
+            }
             if self
                 .dungeons
                 .iter()

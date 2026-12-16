@@ -6,7 +6,7 @@ use godot::classes::text_server::AutowrapMode;
 use godot::classes::{CanvasLayer, ItemList, Label, PanelContainer, VBoxContainer};
 use godot::prelude::*;
 
-use super::{button, label, panel, push, UiEvent, UiQueue, SCREEN_W};
+use super::{button, label, panel, push, UiEvent, UiQueue};
 use crate::content::ContentLibrary;
 use crate::session::Session;
 
@@ -20,11 +20,7 @@ pub struct CraftingPanel {
 
 impl CraftingPanel {
     pub fn build(layer: &mut Gd<CanvasLayer>, q: &UiQueue) -> CraftingPanel {
-        let mut root = panel(
-            Vector2::new(SCREEN_W - 560.0, 60.0),
-            Vector2::new(320.0, 0.0),
-            0.9,
-        );
+        let mut root = panel(Vector2::new(300.0, 80.0), Vector2::new(320.0, 0.0), 0.94);
         let mut v = VBoxContainer::new_alloc();
         v.add_child(&label("Crafting", 18));
         let mut hint = label("double-click a recipe to craft · C to close", 11);

@@ -1,20 +1,25 @@
-//! The 3D world view: everything drawn in the scene for one game session.
+//! The isometric world view: everything drawn in the scene for one game session.
 //! It owns Godot nodes under a single root and is rebuilt on every login.
 
 pub mod anim;
+mod bridge_test;
 pub mod camera;
 pub mod effects;
 pub mod entities;
 pub mod environment;
 pub mod grade;
 pub mod models;
+mod painted;
 mod poi;
 pub mod resources;
 pub mod rig;
+pub(crate) mod scenery;
 pub mod structures;
 pub mod terrain;
 pub mod town;
 
+use godot::classes::base_material_3d::{ShadingMode, Transparency};
+use godot::classes::{CylinderMesh, Material, MeshInstance3D, StandardMaterial3D};
 use godot::prelude::*;
 
 use crate::content::{parse_color, ContentLibrary};
@@ -40,6 +45,7 @@ pub struct WorldView {
     effects: Effects,
     pub camera: CameraRig,
     pub grade: grade::Grade,
+    destination: Gd<MeshInstance3D>,
 }
 
 impl WorldView {
@@ -54,13 +60,14 @@ impl WorldView {
         parent.add_child(&root);
         let lighting = environment::build(&mut root);
         terrain::set_heights(session.size, &session.heights);
-        let terrain = Terrain::build(
+        let mut terrain = Terrain::build(
             &mut root,
             session.size,
             &session.terrain,
             &session.dungeons,
             lib,
         );
+        terrain.show_water_from_both_sides();
         let resources = ResourceField::build(
             &mut root,
             session.size,
@@ -97,6 +104,7 @@ impl WorldView {
         let effects = Effects::new(&mut root);
         let camera = CameraRig::new(&mut root);
         let grade = grade::Grade::build(&mut root);
+        let destination = move_marker(&mut root);
         WorldView {
             root,
             terrain,
@@ -108,6 +116,20 @@ impl WorldView {
             effects,
             camera,
             grade,
+            destination,
+        }
+    }
+
+    /// Shows or hides the ring under a click-to-move destination.
+    pub fn show_destination(&mut self, point: Option<Vector2>) {
+        match point {
+            Some(p) => {
+                let y = terrain::height(p.x, p.y);
+                self.destination
+                    .set_position(Vector3::new(p.x, y + 0.06, p.y));
+                self.destination.set_visible(true);
+            }
+            None => self.destination.set_visible(false),
         }
     }
 
@@ -248,14 +270,16 @@ impl WorldView {
             self.town.update(session.you.tod, self.lighting.night);
             self.town.animate(delta);
             self.grade.update(self.lighting.night);
-            let (size, codes) = (session.size, &session.terrain);
-            let blocked = |x: f32, z: f32| -> bool {
-                if x < 0.0 || z < 0.0 || x >= size as f32 || z >= size as f32 {
-                    return false;
-                }
-                matches!(codes[z as usize * size + x as usize], 6 | 14 | 17)
-            };
-            self.camera.update(delta, p, &blocked);
+            let back = self.camera.back_xz();
+            let xz = Vector2::new(p.x, p.z);
+            for d in &mut self.dungeons {
+                d.reveal(xz, back);
+            }
+            self.camera.update(delta, p);
+            let visible = self.entities.visible_positions(p);
+            let view = self.camera.cam.get_basis();
+            self.resources.reveal_actors(&visible, view);
+            self.town.reveal_actors(&visible, view.col_c(), delta);
         }
     }
 
@@ -263,4 +287,25 @@ impl WorldView {
         self.entities.clear();
         self.root.queue_free();
     }
+}
+
+fn move_marker(parent: &mut Gd<Node3D>) -> Gd<MeshInstance3D> {
+    let mut mesh = CylinderMesh::new_gd();
+    mesh.set_top_radius(0.46);
+    mesh.set_bottom_radius(0.46);
+    mesh.set_height(0.03);
+    mesh.set_radial_segments(24);
+    let mut material = StandardMaterial3D::new_gd();
+    material.set_shading_mode(ShadingMode::UNSHADED);
+    material.set_transparency(Transparency::ALPHA);
+    material.set_albedo(Color::from_rgba(0.95, 0.78, 0.35, 0.55));
+    let mut marker = MeshInstance3D::new_alloc();
+    marker.set_name("MoveMarker");
+    marker.set_mesh(&mesh);
+    marker.set_material_override(&material.upcast::<Material>());
+    marker
+        .set_cast_shadows_setting(godot::classes::geometry_instance_3d::ShadowCastingSetting::OFF);
+    marker.set_visible(false);
+    parent.add_child(&marker);
+    marker
 }

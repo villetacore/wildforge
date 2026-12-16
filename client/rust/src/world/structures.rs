@@ -177,11 +177,71 @@ pub fn build_surface_portals(
 pub struct DungeonView {
     pub info: DungeonInfo,
     root: Option<Gd<Node3D>>,
+    /// Wall cubes, so the camera-facing ones can drop while the player is inside.
+    walls: Vec<Transform3D>,
+    wall_mesh: Option<Gd<MultiMesh>>,
+    caps: Vec<Option<(i32, Transform3D)>>,
+    cap_mesh: Option<Gd<MultiMesh>>,
+    wall_hidden: Vec<bool>,
 }
 
 impl DungeonView {
     pub fn new(info: DungeonInfo) -> DungeonView {
-        DungeonView { info, root: None }
+        DungeonView {
+            info,
+            root: None,
+            walls: Vec::new(),
+            wall_mesh: None,
+            caps: Vec::new(),
+            cap_mesh: None,
+            wall_hidden: Vec::new(),
+        }
+    }
+
+    /// Hides masonry that sits between the isometric camera and the player.
+    /// Walls on the far side stay, so a corridor still reads as a room.
+    pub fn reveal(&mut self, player: Vector2, back: Vector2) {
+        if self.wall_mesh.is_none() {
+            return;
+        }
+        let d = &self.info;
+        let inside = player.x >= d.x as f32
+            && player.y >= d.y as f32
+            && player.x < (d.x + d.size) as f32
+            && player.y < (d.y + d.size) as f32;
+        let mut changes = Vec::new();
+        for (i, base) in self.walls.iter().enumerate() {
+            let to_wall = Vector2::new(base.origin.x, base.origin.z) - player;
+            let hide = inside && to_wall.length_squared() < 5.5 * 5.5 && to_wall.dot(back) > 0.2;
+            if self.wall_hidden.get(i).copied() == Some(hide) {
+                continue;
+            }
+            let tf = if hide {
+                // Wall cubes are 3.8 tall and centered 1.9 above the floor.
+                let floor = base.origin.y - 1.9;
+                Transform3D::new(
+                    Basis::from_scale(Vector3::new(1.0, 0.05, 1.0)),
+                    Vector3::new(base.origin.x, floor + 0.025, base.origin.z),
+                )
+            } else {
+                *base
+            };
+            changes.push((i, hide, tf));
+        }
+        for (i, hide, tf) in changes {
+            self.wall_hidden[i] = hide;
+            if let Some(mesh) = &mut self.wall_mesh {
+                mesh.set_instance_transform(i as i32, tf);
+            }
+            if let (Some(mesh), Some((index, base))) = (&mut self.cap_mesh, self.caps[i]) {
+                let cap = if hide {
+                    Transform3D::new(Basis::from_scale(Vector3::splat(0.01)), tf.origin)
+                } else {
+                    base
+                };
+                mesh.set_instance_transform(index, cap);
+            }
+        }
     }
 
     /// (Re)builds the dungeon from the current terrain codes.
@@ -196,6 +256,11 @@ impl DungeonView {
         if let Some(mut r) = self.root.take() {
             r.queue_free();
         }
+        self.walls.clear();
+        self.wall_mesh = None;
+        self.caps.clear();
+        self.cap_mesh = None;
+        self.wall_hidden.clear();
         let d = &self.info;
         let (wall_tex, floor_tex, tint, torch) = theme(&d.theme);
         let mut root = Node3D::new_alloc();
@@ -258,32 +323,12 @@ impl DungeonView {
                         }
                     }
                     if c == 9 {
-                        let wood = lib.material("wood", Color::WHITE, 1.0, false);
-                        let iron =
-                            lib.material("steel", Color::from_rgb(0.75, 0.62, 0.35), 1.0, false);
+                        let part = lib.scenery().prop(15, Vector2::new(1.1, 0.95));
                         root.add_child(&models::instance(
-                            &cube(Vector3::new(0.75, 0.5, 0.5)),
-                            &wood,
-                            at(p + Vector3::UP * 0.25),
+                            &part.mesh,
+                            &part.material,
+                            at(p) * part.local,
                         ));
-                        root.add_child(&models::instance(
-                            &cylinder(0.25, 0.25, 0.75, 12),
-                            &wood,
-                            Transform3D::new(
-                                Basis::from_axis_angle(
-                                    Vector3::FORWARD,
-                                    std::f32::consts::FRAC_PI_2,
-                                ),
-                                p + Vector3::UP * 0.5,
-                            ),
-                        ));
-                        for off in [-0.26, 0.26] {
-                            root.add_child(&models::instance(
-                                &cube(Vector3::new(0.07, 0.6, 0.55)),
-                                &iron,
-                                at(p + Vector3::new(off, 0.32, 0.0)),
-                            ));
-                        }
                         let mut l = models::light(Color::from_rgb(1.0, 0.75, 0.3), 0.9, 4.0);
                         l.set_position(p + Vector3::UP * 1.2);
                         root.add_child(&l);
@@ -309,9 +354,13 @@ impl DungeonView {
                 }
                 let p = Vector3::new(x as f32 + 0.5, floor_y, y as f32 + 0.5);
                 walls.push(at(p + Vector3::UP * 1.9));
-                if (x + y) % 2 == 0 {
-                    caps.push(at(p + Vector3::UP * 3.95));
-                }
+                let cap = ((x + y) % 2 == 0).then(|| {
+                    let tf = at(p + Vector3::UP * 3.95);
+                    let index = caps.len() as i32;
+                    caps.push(tf);
+                    (index, tf)
+                });
+                self.caps.push(cap);
                 // Torches on some exposed faces.
                 if (x * 7 + y * 13) % 11 == 0 && torches < if dimension { 25 } else { 40 } {
                     torches += 1;
@@ -341,9 +390,9 @@ impl DungeonView {
             mi.set_material_override(&floor_mat.upcast::<Material>());
             root.add_child(&mi);
         }
-        for (tfs, mesh) in [
-            (&walls, cube(Vector3::new(1.0, 3.8, 1.0))),
-            (&caps, cube(Vector3::new(0.6, 0.4, 0.6))),
+        for (kind, tfs, mesh) in [
+            ("wall", &walls, cube(Vector3::new(1.0, 3.8, 1.0))),
+            ("cap", &caps, cube(Vector3::new(0.6, 0.4, 0.6))),
         ] {
             if tfs.is_empty() {
                 continue;
@@ -359,6 +408,13 @@ impl DungeonView {
             mmi.set_multimesh(&mm);
             mmi.set_material_override(&wall_mat.clone().upcast::<Material>());
             root.add_child(&mmi);
+            if kind == "wall" {
+                self.walls.clone_from(tfs);
+                self.wall_hidden = vec![false; tfs.len()];
+                self.wall_mesh = Some(mm);
+            } else {
+                self.cap_mesh = Some(mm);
+            }
         }
         // Exit arch: the portal link whose source lies inside this dungeon.
         for link in portals {

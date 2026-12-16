@@ -348,7 +348,7 @@ func (g *Game) journalMenu(p *Player, opt string) {
 		if ct.Done {
 			status, color = "complete — return to a board", "#8aff8a"
 		}
-		d.optx(protocol.Option{ID: fmt.Sprintf("abandon:%d", ct.ID), Label: fmt.Sprintf("%s [%s] (click to abandon)", ct.Title, status), Hint: ct.Desc, Color: color})
+		d.optx(protocol.Option{ID: fmt.Sprintf("abandon:%d", ct.ID), Label: fmt.Sprintf("%s [%s]", ct.Title, status), Hint: ct.Desc, Color: color})
 	}
 	g.show(p, d.opt("close", "Close."))
 }
@@ -388,7 +388,7 @@ func (g *Game) lookMenu(p *Player, opt string) {
 	if l.Female {
 		body = "Female"
 	}
-	d := menuDialog("look", "Appearance", "Shape your hero. Watch your character change as you click. A barber in Velhrad can change this later.")
+	d := menuDialog("look", "Appearance", "Customize and save your appearance. The isometric view currently uses a painted knight silhouette. A barber in Velhrad can change your saved look later.")
 	d.opt("model", "Hero: "+modelNames[l.Model%len(modelNames)])
 	if l.Model%len(modelNames) == len(modelNames)-1 {
 		d.opt("sex", "Body: "+body)

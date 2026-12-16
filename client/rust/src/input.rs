@@ -1,5 +1,5 @@
 //! Keyboard handling: turns key state into game commands each frame.
-//! Movement is relative to the camera; the app rotates it into world space.
+//! WASD is read as screen axes; the camera turns that into a ground direction.
 
 use std::collections::HashSet;
 

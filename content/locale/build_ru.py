@@ -365,8 +365,8 @@ add({
     "Grey": "Седые", "White": "Белые", "Clean-shaven": "Бритый", "Stubble": "Щетина", "Full beard": "Борода",
     "Long beard": "Длинная борода", "Slim": "Худощавое", "Average": "Среднее", "Broad": "Крепкое",
     "Blue": "Голубые", "Green": "Зелёные", "Amber ": "Янтарные",
-    "Shape your hero. Watch your character change as you click. A barber in Velhrad can change this later.":
-        "Создайте героя: персонаж меняется прямо на глазах. Позже внешность можно сменить у цирюльника в Велграде.",
+    "Customize and save your appearance. The isometric view currently uses a painted knight silhouette. A barber in Velhrad can change your saved look later.":
+        "Настройте и сохраните внешность. В изометрии пока используется рисованный силуэт рыцаря. Сохранённую внешность можно изменить у цирюльника в Велграде.",
     "Buy pets from stablemasters or tame weakened beasts with a Taming Rope (target the beast and press Y). Your active pet fights at your side and levels up with you.":
         "Покупайте питомцев у конюхов или приручайте ослабленных зверей верёвкой (выберите зверя и нажмите Y). Активный питомец сражается рядом и растёт вместе с вами.",
     "\n\nYou have no pets yet.": "\n\nУ вас пока нет питомцев.", "You have no pets yet.": "У вас пока нет питомцев.",
@@ -420,6 +420,10 @@ add({
     "LMB light · RMB heavy · Q block/parry · Alt dodge · Space jump · Shift sprint · Tab lock · R F G T Z X spells · E interact · V potion · Ctrl cursor · I bag · M map":
         "ЛКМ лёгкий · ПКМ тяжёлый · Q блок/парирование · Alt перекат · Пробел прыжок · Shift бег · Tab цель · R F G T Z X магия · E действие · V зелье · Ctrl курсор · I сумка · M карта",
     "Health": "Здоровье", "HIT COMBO": "УДАРОВ ПОДРЯД", "Kills": "Убийств", "Online": "В сети", "Gold": "Золото",
+    "Stamina": "Выносливость", "attribute points": "очков характеристик", "perk points": "очков перков",
+    "World map": "Карта мира", "Message": "Сообщение",
+    "Left click uses or equips. Drag to rearrange 1–9. Right click drops.": "Левый клик — использовать или надеть. Перетащите, чтобы разложить на 1–9. Правый клик — выбросить.",
+    "Abandon": "Отказаться",
     "attribute / ": "атрибутов / ", "perk points — press K": "перков — нажмите K", "— level": "— уровень",
     "You died and lost": "Вы погибли и потеряли", "gold. Respawned in Velhrad.": "золота. Вы воскресли в Велграде.",
     "weapon": "оружие", "offhand": "л. рука", "head": "голова", "chest": "торс", "legs": "ноги", "hands": "руки", "feet": "ступни",
