@@ -622,3 +622,20 @@ func TestMenusRespond(t *testing.T) {
 		}
 	}
 }
+
+func TestGatherReportsEmptyGround(t *testing.T) {
+	g, p := newTestGame(t)
+	p.Ch.X, p.Ch.Y = g.world.SpawnX, g.world.SpawnY
+	p.GatherCD = 0
+	drain(p)
+	g.gather(p)
+	found := false
+	for len(p.out) > 0 {
+		if strings.Contains(string(<-p.out), "Nothing to gather here.") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("gathering empty ground should tell the player")
+	}
+}

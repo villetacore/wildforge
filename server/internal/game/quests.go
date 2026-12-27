@@ -384,7 +384,16 @@ func (g *Game) questKill(p *Player, e *Enemy) {
 		case st.Kind == "kill" && zoneOK && famOK:
 			qs.Count++
 			g.addFx("loot", c.X, c.Y, fmt.Sprintf("%s %d/%d", def.Title, qs.Count, st.Count))
-		case st.Kind == "collect" && zoneOK && famOK && rand.Float64() < st.Chance:
+		case st.Kind == "collect" && zoneOK && famOK:
+			chance := st.Chance
+			if chance <= 0 {
+				chance = 1
+			}
+			if qs.Misses < 2 && rand.Float64() >= chance {
+				qs.Misses++
+				continue
+			}
+			qs.Misses = 0
 			if left := c.inv(g.pack).Add(st.Item, 1); left > 0 {
 				g.dropOnGround(content.Stack{Item: st.Item, Qty: 1}, e.X, e.Y)
 			}
@@ -501,8 +510,38 @@ func (g *Game) questViews(p *Player) []protocol.QuestView {
 	return out
 }
 
+func (g *Game) storyOpen(p *Player) bool {
+	return !slices.Contains(p.Ch.DoneQuests, "ash_summons") && g.questIndex(p.Ch, "ash_summons") < 0
+}
+
+func (g *Game) nudgeStory(p *Player) {
+	if !g.storyOpen(p) {
+		return
+	}
+	p.system("King Radomir is waiting in Velhrad. Speak with him to begin the Ashen Crown.")
+}
+
+func (g *Game) hudHints(p *Player) []string {
+	var hints []string
+	if g.storyOpen(p) {
+		hints = append(hints, "Speak with King Radomir in Velhrad")
+	}
+	for _, c := range p.Ch.Contracts {
+		if c.Done {
+			hints = append(hints, "A contract is complete — return to a town board")
+			break
+		}
+	}
+	return hints
+}
+
 func (g *Game) questMarks(p *Player) []protocol.Mark {
 	var out []protocol.Mark
+	if g.storyOpen(p) {
+		if n := g.findNPC("king", "vale", 0); n != nil {
+			out = append(out, protocol.Mark{X: n.X, Y: n.Y, Label: n.Name, Color: "#ffb040"})
+		}
+	}
 	for _, qs := range p.Ch.Quests {
 		def := g.questDef(qs.ID)
 		if def == nil || qs.Step >= len(def.Steps) {

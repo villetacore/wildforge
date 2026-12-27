@@ -362,6 +362,7 @@ pub struct Entities {
     pub target: i64,
     /// Blade trails to draw: (position, yaw, vertical, delay, color).
     pub slashes: Vec<(Vector3, f32, bool, f32, Color)>,
+    me: i64,
 }
 
 fn style_from_look(look: &Look) -> HumanStyle {
@@ -457,6 +458,7 @@ impl Entities {
             ring_mat,
             target: 0,
             slashes: Vec::new(),
+            me: 0,
         }
     }
 
@@ -537,6 +539,7 @@ impl Entities {
         _catalog: &Catalog,
         _lib: &ContentLibrary,
     ) {
+        self.me = my_id;
         let mut seen = HashSet::new();
         for p in list {
             seen.insert(p.id);
@@ -688,13 +691,15 @@ impl Entities {
             if a.set_anim(&e.anim, e.seq) && matches!(e.anim.as_str(), "windup" | "attack") {
                 a.face = e.aim_yaw;
             }
+            a.anim = e.anim.clone();
             a.set_target(e.x, e.y);
             a.set_hp(e.hp, e.max_hp);
-            // Witcher-style: only the target, elites and wounded foes show their name.
-            let show = e.id == self.target || e.rank >= 3;
+            // Names stay quiet unless the foe is the target, an elite, or winding up a strike.
+            let winding = e.anim == "windup";
+            let show = e.id == self.target || e.rank >= 3 || winding;
             a.label.set_visible(show);
             if let Some(bar) = &mut a.bar {
-                bar.set_visible((e.hp < e.max_hp && e.rank >= 2) || e.id == self.target);
+                bar.set_visible((e.hp < e.max_hp && e.rank >= 2) || e.id == self.target || winding);
             }
             a.frozen = e.status.iter().any(|s| s == "freeze" || s == "stun");
         }
@@ -744,6 +749,7 @@ impl Entities {
             a.fixed_yaw = Some(n.yaw);
             a.label.set_font_size(26);
             a.label.set_visibility_range_end(46.0);
+            a.label.set_visible(false);
             if !n.marker.is_empty() {
                 let mut mk = Label3D::new_alloc();
                 mk.set_text(&n.marker);
@@ -959,6 +965,31 @@ impl Entities {
         {
             a.update(delta);
         }
+        if let Some(origin) = self.player_position(self.me) {
+            let mut nearest_npc: Option<(f32, i64)> = None;
+            for (id, actor) in &self.npcs {
+                let distance = actor.pos.distance_to(origin);
+                if distance < 5.2 && nearest_npc.is_none_or(|found| distance < found.0) {
+                    nearest_npc = Some((distance, *id));
+                }
+            }
+            for (id, actor) in &mut self.npcs {
+                actor
+                    .label
+                    .set_visible(nearest_npc.is_some_and(|found| found.1 == *id));
+            }
+            for (id, actor) in &mut self.players {
+                let mine = *id == self.me;
+                actor
+                    .label
+                    .set_visible(!mine && actor.pos.distance_to(origin) < 16.0);
+            }
+            for actor in self.pets.values_mut() {
+                actor
+                    .label
+                    .set_visible(actor.pos.distance_to(origin) < 10.0);
+            }
+        }
         for it in self.items.values_mut() {
             it.t += delta;
             it.node
@@ -971,10 +1002,16 @@ impl Entities {
                 let s = a.scale.max(0.7);
                 self.ring.set_position(a.pos + Vector3::new(0.0, 0.06, 0.0));
                 self.ring.set_rotation(Vector3::new(0.0, a.t * 1.5, 0.0));
-                self.ring.set_scale(Vector3::new(s, 0.15, s));
-                let pulse = 0.65 + (a.t * 5.0).sin() * 0.2;
-                self.ring_mat
-                    .set_albedo(Color::from_rgba(1.0, 0.25, 0.2, pulse));
+                let winding = a.anim == "windup";
+                let pulse = 0.65 + (a.t * if winding { 12.0 } else { 5.0 }).sin() * 0.2;
+                let color = if winding {
+                    Color::from_rgba(1.0, 0.72, 0.18, pulse)
+                } else {
+                    Color::from_rgba(1.0, 0.25, 0.2, pulse)
+                };
+                self.ring_mat.set_albedo(color);
+                let grow = if winding { 1.18 } else { 1.0 };
+                self.ring.set_scale(Vector3::new(s * grow, 0.15, s * grow));
                 let _ = a.head_pos();
             }
             None => self.ring.set_visible(false),

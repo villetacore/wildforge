@@ -306,6 +306,7 @@ pub struct You {
     pub quests: Vec<QuestView>,
     pub waystones: Vec<usize>,
     pub events: Vec<EventView>,
+    pub hints: Vec<String>,
 }
 
 #[derive(Deserialize, Debug, Clone, Default, PartialEq)]

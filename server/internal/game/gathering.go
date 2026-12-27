@@ -18,6 +18,7 @@ func (g *Game) gather(p *Player) {
 	w := g.world
 	idx, ok := w.NearestNode(p.Ch.X, p.Ch.Y, gatherRange)
 	if !ok {
+		p.system("Nothing to gather here.")
 		return
 	}
 	res := g.pack.Resource(w.Nodes[idx])

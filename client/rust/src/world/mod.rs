@@ -280,6 +280,7 @@ impl WorldView {
             let view = self.camera.cam.get_basis();
             self.resources.reveal_actors(&visible, view);
             self.town.reveal_actors(&visible, view.col_c(), delta);
+            self.terrain.reveal_actors(p, &visible, view);
         }
     }
 

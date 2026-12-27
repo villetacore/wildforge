@@ -382,6 +382,7 @@ func (g *Game) lookMenu(p *Player, opt string) {
 		l.Done = true
 		g.closeDialog(p)
 		p.system("Looking sharp! Press K for your character sheet, B for spells, H for pets, J for reputation, L for contracts.")
+		g.nudgeStory(p)
 		return
 	}
 	body := "Male"

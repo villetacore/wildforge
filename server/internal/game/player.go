@@ -13,29 +13,30 @@ import (
 )
 
 type Player struct {
-	ID       int64
-	Name     string
-	Ch       *Character
-	S        PStats
-	DirX     float64
-	DirY     float64
-	AttackCD float64
-	GatherCD float64
-	SinceHit float64
-	SpellCD  map[string]float64
-	Target   int64
-	Pet      *PetEnt
-	PetCD    float64
-	Dialog   int64
-	Zone     int
-	invSig   string
-	God      bool           // dev: ignore damage
-	declined map[int64]bool // NPCs whose quest offers were turned down this session
-	discT    float64
-	Lang     string
-	tr       *i18n.Table
-	A        Action
-	out      chan []byte
+	ID        int64
+	Name      string
+	Ch        *Character
+	S         PStats
+	DirX      float64
+	DirY      float64
+	AttackCD  float64
+	GatherCD  float64
+	SinceHit  float64
+	SpellCD   map[string]float64
+	Target    int64
+	Pet       *PetEnt
+	PetCD     float64
+	Dialog    int64
+	Zone      int
+	invSig    string
+	God       bool           // dev: ignore damage
+	declined  map[int64]bool // NPCs whose quest offers were turned down this session
+	discT     float64
+	Lang      string
+	tr        *i18n.Table
+	A         Action
+	out       chan []byte
+	FullBagCD float64
 }
 
 func (p *Player) sendRaw(b []byte) {
@@ -124,7 +125,7 @@ func (g *Game) join(ev event) {
 	for _, d := range g.world.Dungeons {
 		p.send(protocol.DungeonPatch{T: "dungeon", Index: d.Index, X: d.X0, Y: d.Y0, Size: d.Size, Terrain: g.world.EncodeRect(d.X0, d.Y0, d.Size), Portals: g.world.Portals})
 	}
-	p.system(fmt.Sprintf("Welcome to Wildforge, %s! WASD move along tile axes · wheel zoom · LMB/RMB attack · Space jump · R F G T Z X spells · E talk/interact.", p.Name))
+	p.system(fmt.Sprintf("Welcome to Wildforge, %s! WASD move · wheel zoom · LMB/RMB attack · Q block · Alt dodge · Space jump · R F G T Z X spells · E talk/interact.", p.Name))
 	log.Printf("%s joined", p.Name)
 	g.players[p.ID] = p
 	g.broadcastSystem(p.Name + " entered the world")
@@ -137,6 +138,8 @@ func (g *Game) join(ev event) {
 	g.ensureQuestTargets(p)
 	if !ch.Look.Done {
 		g.openMenu(p, "look")
+	} else {
+		g.nudgeStory(p)
 	}
 }
 
@@ -278,6 +281,7 @@ func (g *Game) tickPlayers() {
 		}
 		p.AttackCD -= dt
 		p.GatherCD -= dt
+		p.FullBagCD -= dt
 		p.PetCD -= dt
 		p.SinceHit += dt
 		for k, v := range p.SpellCD {

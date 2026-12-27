@@ -24,6 +24,7 @@ struct Group {
     multimeshes: Vec<Gd<MultiMesh>>,
     node_tf: Vec<Transform3D>,
     canopy: bool,
+    fade: bool,
 }
 
 pub struct ResourceField {
@@ -128,16 +129,19 @@ impl ResourceField {
                 })
                 .collect();
             let canopy = parts[k].len() == 1 && parts[k][0].local.basis.col_b().length() > 4.0;
+            let fade = parts[k]
+                .first()
+                .is_some_and(|part| part.local.basis.col_b().length() > 1.35);
             let mut multimeshes = Vec::new();
             for part in &parts[k] {
                 let mut mm = MultiMesh::new_gd();
                 mm.set_transform_format(TransformFormat::TRANSFORM_3D);
                 mm.set_mesh(&part.mesh);
-                mm.set_use_colors(canopy);
+                mm.set_use_colors(fade);
                 mm.set_instance_count(tiles.len() as i32);
                 for (n, tf) in node_tf.iter().enumerate() {
                     mm.set_instance_transform(n as i32, *tf * part.local);
-                    if canopy {
+                    if fade {
                         mm.set_instance_color(n as i32, Color::WHITE);
                     }
                 }
@@ -159,6 +163,7 @@ impl ResourceField {
                 multimeshes,
                 node_tf,
                 canopy,
+                fade,
             });
         }
         parent.add_child(&root);
@@ -216,7 +221,7 @@ impl ResourceField {
         }
     }
 
-    /// Hide tree cards that sit between the camera and someone standing there.
+    /// Hide trees, rocks and other tall cards that sit between the camera and someone standing there.
     pub fn reveal_actors(&mut self, positions: &[Vector3], view: Basis) {
         let end = self.size as i32;
         let mut faded = HashSet::new();
@@ -231,14 +236,15 @@ impl ResourceField {
                         continue;
                     };
                     let group = &self.groups[bucket];
-                    if !group.canopy || self.dead.contains(&tile) {
+                    if !group.fade || self.dead.contains(&tile) {
                         continue;
                     }
                     let card = group.node_tf[item] * self.parts[group.kind][0].local;
                     let delta = card.origin - chest;
+                    let reach = if group.canopy { 0.51 } else { 0.72 };
                     if delta.dot(view.col_c()) > 0.0
-                        && delta.dot(view.col_a()).abs() < card.basis.col_a().length() * 0.51
-                        && delta.dot(view.col_b()).abs() < card.basis.col_b().length() * 0.51
+                        && delta.dot(view.col_a()).abs() < card.basis.col_a().length() * reach
+                        && delta.dot(view.col_b()).abs() < card.basis.col_b().length() * reach
                     {
                         faded.insert(tile);
                     }

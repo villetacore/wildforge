@@ -105,9 +105,10 @@ type Character struct {
 
 // QuestState is an accepted quest: the current step and its progress.
 type QuestState struct {
-	ID    string `json:"id"`
-	Step  int    `json:"step"`
-	Count int    `json:"count"`
+	ID     string `json:"id"`
+	Step   int    `json:"step"`
+	Count  int    `json:"count"`
+	Misses int    `json:"misses,omitempty"` // failed collect rolls; two misses guarantee the next drop
 }
 
 func newCharacter(pack *content.Pack) *Character {

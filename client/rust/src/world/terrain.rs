@@ -11,6 +11,8 @@ use godot::prelude::*;
 use crate::content::ContentLibrary;
 use crate::net::protocol::DungeonInfo;
 
+const MAX_CUT_ACTORS: usize = 16;
+
 pub const WATER: u8 = 1;
 pub const LAVA: u8 = 15;
 const CHUNK: usize = 32;
@@ -63,6 +65,71 @@ pub fn terrain_color(code: u8) -> Color {
     Color::from_rgba8(r, g, b, 255)
 }
 
+/// Shared by ground and lava: dither away fragments that sit in front of an
+/// actor along the isometric view, so hills stay tall without swallowing mobs.
+const CUT_GLSL: &str = r#"
+uniform vec3 cam_right = vec3(0.7071, 0.0, -0.7071);
+uniform vec3 cam_up = vec3(-0.4082, 0.8165, -0.4082);
+uniform vec3 view_axis = vec3(0.5774, 0.5774, 0.5774);
+uniform int actor_count = 0;
+uniform vec3 actors[16];
+varying vec3 world_pos;
+
+float actor_cut() {
+    float cut = 0.0;
+    for (int i = 0; i < 16; i++) {
+        if (i >= actor_count) {
+            break;
+        }
+        vec3 feet = actors[i];
+        vec3 chest = feet + vec3(0.0, 0.95, 0.0);
+        vec3 delta = world_pos - chest;
+        float along = dot(delta, view_axis);
+        if (along < 0.22 || along > 20.0) {
+            continue;
+        }
+        float sx = dot(delta, cam_right);
+        float sy = dot(delta, cam_up);
+        float feet_sy = dot(feet - chest, cam_up) - 0.18;
+        float head_sy = dot(feet + vec3(0.0, 2.15, 0.0) - chest, cam_up);
+        vec2 p = vec2(sx, sy - 0.5 * (feet_sy + head_sy));
+        vec2 half_size = vec2(1.12, 0.5 * (head_sy - feet_sy));
+        vec2 d = abs(p) - half_size;
+        float sdf = length(max(d, vec2(0.0))) + min(max(d.x, d.y), 0.0);
+        cut = max(cut, 1.0 - smoothstep(-0.08, 0.42, sdf));
+    }
+    return cut;
+}
+
+void cut_occluder(vec2 pixel) {
+    float cut = actor_cut();
+    if (cut <= 0.02) {
+        return;
+    }
+    float dither = fract(sin(dot(pixel, vec2(12.9898, 78.233))) * 43758.5453);
+    if (cut > 0.97 || dither < cut) {
+        discard;
+    }
+}
+"#;
+
+const TERRAIN_SHADER: &str = r#"
+shader_type spatial;
+render_mode cull_disabled, specular_schlick_ggx;
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+CUT_PLACEHOLDER
+void vertex() {
+    world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+void fragment() {
+    ALBEDO = texture(albedo_tex, UV).rgb * COLOR.rgb;
+    ROUGHNESS = 0.98;
+    SPECULAR = 0.12;
+    METALLIC = 0.0;
+    cut_occluder(FRAGCOORD.xy);
+}
+"#;
+
 const WATER_SHADER: &str = r#"
 shader_type spatial;
 render_mode blend_mix, cull_back, specular_schlick_ggx;
@@ -89,6 +156,10 @@ const LAVA_SHADER: &str = r#"
 shader_type spatial;
 render_mode cull_back;
 uniform sampler2D lava : source_color, filter_linear_mipmap, repeat_enable;
+CUT_PLACEHOLDER
+void vertex() {
+    world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
 void fragment() {
     vec2 uv = UV * 0.5 + vec2(TIME * 0.01, sin(TIME * 0.2) * 0.02);
     vec3 c = texture(lava, uv).rgb;
@@ -96,8 +167,32 @@ void fragment() {
     ALBEDO = c * 0.3;
     EMISSION = c * c * 3.0 * pulse;
     ROUGHNESS = 0.9;
+    cut_occluder(FRAGCOORD.xy);
 }
 "#;
+
+fn with_cut(shader: &str) -> String {
+    shader.replace("CUT_PLACEHOLDER", CUT_GLSL)
+}
+
+fn cut_material(
+    shader: &Gd<Shader>,
+    texture_param: &str,
+    texture: &Gd<godot::classes::Texture2D>,
+) -> Gd<ShaderMaterial> {
+    let mut mat = ShaderMaterial::new_gd();
+    mat.set_shader(shader);
+    mat.set_shader_parameter(texture_param, &texture.to_variant());
+    mat
+}
+
+fn apply_cut(mat: &mut Gd<ShaderMaterial>, actors: &PackedVector3Array, count: i32, view: Basis) {
+    mat.set_shader_parameter("cam_right", &view.col_a().to_variant());
+    mat.set_shader_parameter("cam_up", &view.col_b().to_variant());
+    mat.set_shader_parameter("view_axis", &view.col_c().to_variant());
+    mat.set_shader_parameter("actor_count", &count.to_variant());
+    mat.set_shader_parameter("actors", &actors.to_variant());
+}
 
 fn shade(x: usize, y: usize) -> f32 {
     let h = (x as u32).wrapping_mul(73_856_093) ^ (y as u32).wrapping_mul(19_349_663);
@@ -114,6 +209,7 @@ pub fn in_dungeon(dungeons: &[DungeonInfo], x: usize, y: usize) -> bool {
 pub struct Terrain {
     t: f32,
     water_shader: Gd<Shader>,
+    cut_mats: Vec<Gd<ShaderMaterial>>,
 }
 
 impl Terrain {
@@ -133,14 +229,22 @@ impl Terrain {
                 codes[y as usize * size + x as usize]
             }
         };
+        let mut terrain_shader = Shader::new_gd();
+        terrain_shader.set_code(&with_cut(TERRAIN_SHADER));
         let mats: Vec<_> = (0..TERRAIN_TEXTURES.len())
-            .map(|code| lib.scenery().terrain(code))
+            .map(|code| {
+                cut_material(
+                    &terrain_shader,
+                    "albedo_tex",
+                    &lib.scenery().terrain_texture(code),
+                )
+            })
             .collect();
         let mut lava_shader = Shader::new_gd();
-        lava_shader.set_code(LAVA_SHADER);
-        let mut lava_mat = ShaderMaterial::new_gd();
-        lava_mat.set_shader(&lava_shader);
-        lava_mat.set_shader_parameter("lava", &lib.scenery().ground_texture(13).to_variant());
+        lava_shader.set_code(&with_cut(LAVA_SHADER));
+        let lava_mat = cut_material(&lava_shader, "lava", &lib.scenery().ground_texture(13));
+        let mut cut_mats = mats.clone();
+        cut_mats.push(lava_mat.clone());
 
         for cy in (0..size).step_by(CHUNK) {
             for cx in (0..size).step_by(CHUNK) {
@@ -288,6 +392,29 @@ impl Terrain {
         Terrain {
             t: 0.0,
             water_shader: shader,
+            cut_mats,
+        }
+    }
+
+    /// Punch a dithered window through hills that stand between the camera and
+    /// nearby actors. The landform itself stays as uneven as the heightmap.
+    pub fn reveal_actors(&mut self, origin: Vector3, positions: &[Vector3], view: Basis) {
+        let mut nearest: Vec<Vector3> = positions.to_vec();
+        nearest.sort_by(|a, b| {
+            a.distance_squared_to(origin)
+                .total_cmp(&b.distance_squared_to(origin))
+        });
+        nearest.truncate(MAX_CUT_ACTORS);
+        let count = nearest.len() as i32;
+        let mut packed = PackedVector3Array::new();
+        for pos in nearest {
+            packed.push(pos);
+        }
+        while packed.len() < MAX_CUT_ACTORS {
+            packed.push(Vector3::ZERO);
+        }
+        for mat in &mut self.cut_mats {
+            apply_cut(mat, &packed, count, view);
         }
     }
 

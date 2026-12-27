@@ -1,7 +1,7 @@
 //! Painted terrain swatches and depth-sorted isometric scenery cards.
 
 use godot::classes::base_material_3d::{
-    CullMode, Flags, ShadingMode, TextureFilter, TextureParam, Transparency,
+    CullMode, ShadingMode, TextureFilter, TextureParam, Transparency,
 };
 use godot::classes::{Image, ImageTexture, Mesh, QuadMesh, StandardMaterial3D, Texture2D};
 use godot::global::Error;
@@ -42,21 +42,13 @@ impl Scenery {
         self.ground[index].clone()
     }
 
-    pub fn ground(&self, index: usize, tint: Color, vertex_tint: bool) -> Gd<StandardMaterial3D> {
-        let mut mat = StandardMaterial3D::new_gd();
-        mat.set_texture(TextureParam::ALBEDO, &self.ground[index]);
-        mat.set_albedo(tint);
-        mat.set_roughness(0.98);
-        mat.set_specular(0.12);
-        mat.set_cull_mode(CullMode::DISABLED);
-        mat.set_texture_filter(TextureFilter::LINEAR_WITH_MIPMAPS_ANISOTROPIC);
-        mat.set_flag(Flags::ALBEDO_FROM_VERTEX_COLOR, vertex_tint);
-        mat
+    pub fn terrain_texture(&self, code: usize) -> Gd<Texture2D> {
+        self.ground_texture(self.terrain_swatch_index(code))
     }
 
-    pub fn terrain(&self, code: usize) -> Gd<StandardMaterial3D> {
+    fn terrain_swatch_index(&self, code: usize) -> usize {
         const SWATCH: [usize; 18] = [0, 1, 2, 3, 4, 5, 6, 7, 7, 7, 8, 9, 10, 11, 11, 13, 14, 11];
-        self.ground(SWATCH[code], Color::WHITE, true)
+        SWATCH[code]
     }
 
     pub fn nature(&self, index: usize, size: Vector2) -> Part {

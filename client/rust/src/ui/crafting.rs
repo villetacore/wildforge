@@ -154,7 +154,7 @@ impl CraftingPanel {
                     s.ingredients_text(r)
                 )
             }
-            None => "Select a recipe to see what it needs.".into(),
+            None => crate::i18n::tr("Select a recipe to see what it needs."),
         };
         self.details.set_text(&text);
     }

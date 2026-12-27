@@ -252,3 +252,47 @@ func TestWhisper(t *testing.T) {
 		t.Fatalf("whisper: %s", got)
 	}
 }
+
+func TestStoryOnboardingMarksTheKing(t *testing.T) {
+	g, p := newTestGame(t)
+	if !g.storyOpen(p) {
+		t.Fatal("a new character should still have the opening story")
+	}
+	marks := g.questMarks(p)
+	if len(marks) == 0 {
+		t.Fatal("expected a map mark for the king")
+	}
+	king := npcOfRole(g, "king")
+	if king == nil || marks[0].X != king.X || marks[0].Y != king.Y {
+		t.Fatalf("king mark = %+v, king = %+v", marks, king)
+	}
+	hints := g.hudHints(p)
+	if len(hints) == 0 || hints[0] != "Speak with King Radomir in Velhrad" {
+		t.Fatalf("hints = %v", hints)
+	}
+}
+
+func TestCollectQuestPityGuaranteesDrop(t *testing.T) {
+	g, p := newTestGame(t)
+	p.Ch.Level = 3
+	king, libuse := npcOfRole(g, "king"), npcIn(g, "trainer", 0)
+	drain(p)
+	standAt(p, king)
+	g.talkTo(p, king)
+	talkOpt(g, p, king, "quest:accept:ash_summons")
+	standAt(p, libuse)
+	g.talkTo(p, libuse)
+	talkOpt(g, p, libuse, "quest:accept:ash_tokens")
+	if len(p.Ch.Quests) == 0 || p.Ch.Quests[0].ID != "ash_tokens" {
+		t.Fatalf("ash_tokens not accepted: %+v", p.Ch.Quests)
+	}
+	p.Ch.Quests[0].Misses = 2
+	before := p.Ch.inv(g.pack).Count("ashen_token")
+	killFor(g, p, "bandit", 0)
+	if got := p.Ch.inv(g.pack).Count("ashen_token"); got != before+1 {
+		t.Fatalf("pity drop failed: tokens %d -> %d", before, got)
+	}
+	if p.Ch.Quests[0].Misses != 0 {
+		t.Fatalf("misses not reset: %+v", p.Ch.Quests[0])
+	}
+}

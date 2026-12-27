@@ -28,7 +28,9 @@ pub struct Hud {
     hp: Gd<ProgressBar>,
     mana_label: Gd<Label>,
     mana: Gd<ProgressBar>,
+    stamina_label: Gd<Label>,
     stamina: Gd<ProgressBar>,
+    mood: Gd<Label>,
     combo: Gd<Label>,
     xp: Gd<ProgressBar>,
     points: Gd<Label>,
@@ -58,6 +60,10 @@ pub struct Hud {
     chat_log: Gd<RichTextLabel>,
     pub chat_input: Gd<LineEdit>,
     interact: Gd<Label>,
+    death: Gd<PanelContainer>,
+    death_text: Gd<Label>,
+    death_t: f32,
+    shown_hints: Vec<String>,
 }
 
 fn small_bar(color: Color, h: f32) -> Gd<ProgressBar> {
@@ -71,7 +77,7 @@ impl Hud {
         let mut layer = CanvasLayer::new_alloc();
 
         // Character plate, top left: who you are, then the three resources.
-        let mut p = panel(Vector2::new(12.0, 12.0), Vector2::new(268.0, 0.0), 0.78);
+        let mut p = panel(Vector2::new(12.0, 12.0), Vector2::new(312.0, 0.0), 0.78);
         let mut v = VBoxContainer::new_alloc();
         v.add_theme_constant_override("separation", 3);
         let mut name = label("", 16);
@@ -85,8 +91,11 @@ impl Hud {
         let mana_label = meter_readout();
         let mut mana = small_bar(Color::from_rgb(0.25, 0.42, 0.78), 10.0);
         mana.set_tooltip_text(&tr("Mana"));
-        let mut stamina = small_bar(Color::from_rgb(0.78, 0.64, 0.28), 6.0);
+        let stamina_label = meter_readout();
+        let mut stamina = small_bar(Color::from_rgb(0.78, 0.64, 0.28), 8.0);
         stamina.set_tooltip_text(&tr("Stamina"));
+        let mut mood = label("", 12);
+        mood.set_modulate(Color::from_rgba(0.92, 0.78, 0.55, 0.95));
         let xp = small_bar(Color::from_rgb(0.55, 0.42, 0.78), 3.0);
         let mut points = label("", 12);
         points.set_modulate(Color::from_rgba(0.95, 0.82, 0.45, 0.95));
@@ -101,7 +110,8 @@ impl Hud {
         v.add_child(&zone);
         v.add_child(&meter_row(hp.clone(), hp_label.clone()));
         v.add_child(&meter_row(mana.clone(), mana_label.clone()));
-        v.add_child(&stamina);
+        v.add_child(&meter_row(stamina.clone(), stamina_label.clone()));
+        v.add_child(&mood);
         v.add_child(&xp);
         v.add_child(&points);
         v.add_child(&statuses);
@@ -264,6 +274,33 @@ impl Hud {
         );
         layer.add_child(&interact);
 
+        let mut death = panel(Vector2::ZERO, Vector2::ZERO, 0.92);
+        pin(
+            &mut death.clone().upcast(),
+            LayoutPreset::CENTER,
+            -210.0,
+            -70.0,
+            210.0,
+            70.0,
+        );
+        let mut death_col = VBoxContainer::new_alloc();
+        death_col.add_theme_constant_override("separation", 8);
+        let mut death_title = label("You fell", 22);
+        death_title.set_horizontal_alignment(godot::global::HorizontalAlignment::CENTER);
+        death_title.add_theme_color_override("font_color", Color::from_rgb(0.95, 0.42, 0.36));
+        let mut death_text = label("", 14);
+        death_text.set_horizontal_alignment(godot::global::HorizontalAlignment::CENTER);
+        death_text.set_autowrap_mode(AutowrapMode::WORD);
+        let mut death_hint = label("Press Esc to continue", 12);
+        death_hint.set_horizontal_alignment(godot::global::HorizontalAlignment::CENTER);
+        death_hint.set_modulate(Color::from_rgba(1.0, 1.0, 1.0, 0.7));
+        death_col.add_child(&death_title);
+        death_col.add_child(&death_text);
+        death_col.add_child(&death_hint);
+        death.add_child(&death_col);
+        death.set_visible(false);
+        layer.add_child(&death);
+
         // Chat is text over the world. The input line appears only while typing.
         let mut chat_log = RichTextLabel::new_alloc();
         chat_log.set_use_bbcode(true);
@@ -364,7 +401,9 @@ impl Hud {
             hp,
             mana_label,
             mana,
+            stamina_label,
             stamina,
+            mood,
             combo,
             xp,
             points,
@@ -394,6 +433,10 @@ impl Hud {
             chat_log,
             chat_input,
             interact,
+            death,
+            death_text,
+            death_t: 0.0,
+            shown_hints: Vec::new(),
         }
     }
 
@@ -440,6 +483,33 @@ impl Hud {
         let was = self.bigmap.is_visible();
         self.bigmap.set_visible(false);
         was
+    }
+
+    pub fn close_bag(&mut self) -> bool {
+        let was = self.bag.visible();
+        if was {
+            self.bag.toggle();
+        }
+        was
+    }
+
+    pub fn show_death(&mut self, lost_gold: i32) {
+        self.death_text.set_text(&format!(
+            "{} {lost_gold} {}",
+            tr("You died and lost"),
+            tr("gold. Respawned in Velhrad.")
+        ));
+        self.death.set_visible(true);
+        self.death_t = 5.0;
+    }
+
+    pub fn death_visible(&self) -> bool {
+        self.death.is_visible()
+    }
+
+    pub fn hide_death(&mut self) {
+        self.death.set_visible(false);
+        self.death_t = 0.0;
     }
 
     /// Shows the target frame for an enemy (name, hp).
@@ -566,11 +636,15 @@ impl Hud {
             }
             None => self.event.set_text(""),
         }
-        if you.quests == self.shown_quests {
+        if you.quests == self.shown_quests && you.hints == self.shown_hints {
             return;
         }
         self.shown_quests = you.quests.clone();
+        self.shown_hints = you.hints.clone();
         let mut text = String::new();
+        for hint in &you.hints {
+            text.push_str(&format!("[color=#ffe08a]{}[/color]\n", bb(&tr(hint))));
+        }
         for q in you.quests.iter().take(5) {
             let color = if q.story { "#ffb040" } else { "#ffd870" };
             let progress = if q.progress.is_empty() {
@@ -591,7 +665,20 @@ impl Hud {
     }
 
     /// Refreshes all widgets from the latest server state.
-    pub fn update(&mut self, s: &Session, lib: &ContentLibrary, yaw: f32, talking: bool) {
+    pub fn update(
+        &mut self,
+        s: &Session,
+        lib: &ContentLibrary,
+        yaw: f32,
+        talking: bool,
+        delta: f32,
+    ) {
+        if self.death_t > 0.0 {
+            self.death_t -= delta;
+            if self.death_t <= 0.0 {
+                self.hide_death();
+            }
+        }
         let you = &s.you;
         let title = if you.title.is_empty() {
             String::new()
@@ -619,8 +706,15 @@ impl Hud {
         ));
         self.mana.set_max(you.max_mana.max(1.0) as f64);
         self.mana.set_value(you.mana as f64);
+        self.stamina_label.set_text(&format!(
+            "{} / {}",
+            you.stamina.max(0.0).round() as i32,
+            you.max_stamina.round() as i32
+        ));
         self.stamina.set_max(you.max_stamina.max(1.0) as f64);
         self.stamina.set_value(you.stamina.max(0.0) as f64);
+        self.mood
+            .set_text(&format!("{}  {}", tr("Mood"), you.mood.round() as i32));
         self.combo.set_text(&if you.combo >= 2 {
             format!("×{}", you.combo)
         } else {
@@ -641,7 +735,7 @@ impl Hud {
         self.points.set_text(&if spend.is_empty() {
             String::new()
         } else {
-            format!("{} — K", spend.join(" · "))
+            format!("{} — {}", spend.join(" · "), tr("Press K to spend"))
         });
         let st: Vec<String> = you
             .statuses
@@ -759,7 +853,7 @@ fn nearest_npc(s: &Session) -> Option<String> {
 
 fn meter_readout() -> Gd<Label> {
     let mut l = label("", 12);
-    l.set_custom_minimum_size(Vector2::new(64.0, 0.0));
+    l.set_custom_minimum_size(Vector2::new(72.0, 0.0));
     l.set_horizontal_alignment(godot::global::HorizontalAlignment::RIGHT);
     l
 }

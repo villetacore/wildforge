@@ -242,6 +242,7 @@ type You struct {
 	Quests     []QuestView               `json:"quests"`
 	Waystones  []int                     `json:"waystones"`
 	Events     []EventView               `json:"events"`
+	Hints      []string                  `json:"hints,omitempty"`
 }
 
 type Player struct {

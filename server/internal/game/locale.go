@@ -78,6 +78,13 @@ func localize(tr *i18n.Table, v any) any {
 			qs[i] = q
 		}
 		y.Quests = qs
+		if len(y.Hints) > 0 {
+			hints := make([]string, len(y.Hints))
+			for i, h := range y.Hints {
+				hints[i] = tr.T(h)
+			}
+			y.Hints = hints
+		}
 		ev := make([]protocol.EventView, len(y.Events))
 		for i, e := range y.Events {
 			e.Name = tr.T(e.Name)

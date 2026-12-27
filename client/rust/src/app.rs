@@ -144,7 +144,8 @@ impl INode3D for WildforgeGame {
         if let (Some(g), Some(lib)) = (&mut self.game, &self.lib) {
             g.world.update(delta, &g.session);
             let talking = g.dialog.visible();
-            g.hud.update(&g.session, lib, g.world.camera.yaw, talking);
+            g.hud
+                .update(&g.session, lib, g.world.camera.yaw, talking, delta);
             g.crafting.update(&g.session, lib);
         }
     }
@@ -824,6 +825,9 @@ impl WildforgeGame {
                     crate::i18n::tr("You died and lost"),
                     crate::i18n::tr("gold. Respawned in Velhrad.")
                 ));
+                if let Some(g) = &mut self.game {
+                    g.hud.show_death(lost_gold);
+                }
             }
             ServerMsg::Unknown => {}
         }
@@ -968,6 +972,12 @@ impl WildforgeGame {
     fn handle_input(&mut self, delta: f32) {
         let Some(g) = &mut self.game else { return };
         let typing = g.hud.chat_focused() || g.dialog.prompt_focused();
+        let blocked = g.dialog.visible() || g.pause.visible() || g.crafting.visible();
+        let dismissed_death = g.hud.death_visible()
+            && Input::singleton().is_physical_key_pressed(godot::global::Key::ESCAPE);
+        if dismissed_death {
+            g.hud.hide_death();
+        }
         let commands: Vec<Command> = if typing {
             let godot_input = Input::singleton();
             if godot_input.is_physical_key_pressed(godot::global::Key::ESCAPE) {
@@ -978,7 +988,14 @@ impl WildforgeGame {
         } else {
             self.input.poll(delta)
         };
-        let dir = self.steer(delta, self.input.direction());
+        if blocked {
+            self.clear_walk();
+        }
+        let dir = if blocked {
+            Vector2::ZERO
+        } else {
+            self.steer(delta, self.input.direction())
+        };
         let changed = (dir - self.sent_dir).length() > 0.06
             || (dir.length() < 0.01) != (self.sent_dir.length() < 0.01);
         if changed {
@@ -986,6 +1003,9 @@ impl WildforgeGame {
             self.send(json!({ "t": "move", "dx": dir.x, "dy": dir.y }));
         }
         for c in commands {
+            if blocked && !matches!(c, Command::Escape | Command::FocusChat | Command::Move) {
+                continue;
+            }
             let msg = match c {
                 Command::Move => continue,
                 Command::Jump => {
@@ -1030,13 +1050,16 @@ impl WildforgeGame {
                     continue;
                 }
                 Command::Escape => {
+                    if dismissed_death {
+                        continue;
+                    }
                     if let Some(g) = &mut self.game {
                         if g.dialog.visible() {
                             g.dialog.hide();
                             self.send(json!({ "t": "close" }));
                         } else if g.crafting.visible() {
                             g.crafting.toggle();
-                        } else if !g.hud.close_map() {
+                        } else if !g.hud.close_bag() && !g.hud.close_map() {
                             g.pause.toggle();
                         }
                     }

@@ -33,6 +33,7 @@ func (g *Game) pickupNear(p *Player) {
 		}
 		if it.G != nil {
 			if !c.inv(g.pack).AddGear(it.G) {
+				g.noteFullBag(p)
 				continue
 			}
 			g.addFx("loot", it.X, it.Y, "+"+it.G.Name)
@@ -41,7 +42,8 @@ func (g *Game) pickupNear(p *Player) {
 		}
 		left := c.inv(g.pack).Add(it.Item, it.Qty)
 		if left == it.Qty {
-			continue // inventory full
+			g.noteFullBag(p)
+			continue
 		}
 		g.addFx("loot", it.X, it.Y, fmt.Sprintf("+%d %s", it.Qty-left, g.stackName(&it.Stack)))
 		if left > 0 {
@@ -50,6 +52,14 @@ func (g *Game) pickupNear(p *Player) {
 			delete(g.items, id)
 		}
 	}
+}
+
+func (g *Game) noteFullBag(p *Player) {
+	if p.FullBagCD > 0 {
+		return
+	}
+	p.FullBagCD = 2.5
+	p.system("Inventory full.")
 }
 
 func (g *Game) tickGroundItems() {
