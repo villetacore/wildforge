@@ -16,7 +16,7 @@ func TestDump(t *testing.T) {
 	var cx, cy, r int
 	fmt.Sscanf(spec, "%d,%d,%d", &cx, &cy, &r)
 	w := Generate(1337, loadPack(t))
-	chars := ".~s\"=^#_PC*%&,BLbW"
+	chars := ".~s\"=^#_PC*%&,BLbWhvycp"
 	spots := map[int]byte{}
 	for _, s := range w.NPCSpots {
 		spots[w.Index(int(s.X), int(s.Y))] = s.Role[0] - 32

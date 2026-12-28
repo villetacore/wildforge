@@ -70,6 +70,9 @@ pub struct WildforgeGame {
     sent_dir: Vector2,
     script: Option<Script>,
     settings: Settings,
+    /// Enemy held under the left mouse button, for repeating light attacks.
+    hold_enemy: Option<i64>,
+    attack_repeat: f32,
 }
 
 /// Dev/docs helper: WILDFORGE_SCRIPT=<file> runs simple commands once in game
@@ -97,6 +100,8 @@ impl INode3D for WildforgeGame {
             settings: Settings::default(),
             walk: None,
             sent_dir: Vector2::ZERO,
+            hold_enemy: None,
+            attack_repeat: 0.0,
             script: std::env::var("WILDFORGE_SCRIPT")
                 .ok()
                 .and_then(|p| std::fs::read_to_string(p).ok())
@@ -172,8 +177,12 @@ impl INode3D for WildforgeGame {
                     self.game.as_mut().unwrap().world.camera.zoom(1.0)
                 }
                 MouseButton::RIGHT if playing && pressed => self.attack("heavy"),
+                MouseButton::MIDDLE if playing && pressed => {
+                    self.send(serde_json::json!({ "t": "gather" }));
+                }
                 MouseButton::LEFT if playing && pressed => self.press_world(mb.get_position()),
                 MouseButton::LEFT if !pressed => {
+                    self.hold_enemy = None;
                     if let Some(order) = &mut self.walk {
                         order.follow = false;
                     }
@@ -352,6 +361,22 @@ impl WildforgeGame {
         }
     }
 
+    /// Dodge along held movement keys, otherwise toward the cursor.
+    fn dodge_dir(&self) -> Vector2 {
+        let keys = self.input.direction();
+        if keys != (0, 0) {
+            let (axis_right, axis_up) = screen_ground();
+            let dir = axis_right * keys.0 as f32 + axis_up * keys.1 as f32;
+            if dir.length_squared() > 0.01 {
+                return dir.normalized();
+            }
+        }
+        if self.sent_dir.length_squared() > 0.01 {
+            return self.sent_dir.normalized();
+        }
+        self.aim()
+    }
+
     fn attack(&mut self, kind: &str) {
         self.clear_walk();
         let f = self.aim();
@@ -368,13 +393,12 @@ impl WildforgeGame {
             Some(Pick::Enemy(id)) => {
                 self.clear_walk();
                 let Some(g) = &mut self.game else { return };
-                let again = g.world.entities.target == id;
                 g.world.entities.target = id;
                 self.send(json!({ "t": "target", "target": id }));
-                if again {
-                    let f = self.aim();
-                    self.send(json!({ "t": "attack", "opt": "light", "dx": f.x, "dy": f.y }));
-                }
+                self.hold_enemy = Some(id);
+                self.attack_repeat = 0.28;
+                let f = self.aim();
+                self.send(json!({ "t": "attack", "opt": "light", "dx": f.x, "dy": f.y }));
             }
             Some(Pick::Npc(id)) => self.approach_npc(id),
             _ => {
@@ -431,7 +455,7 @@ impl WildforgeGame {
             return None;
         }
         let mut t = 8.0;
-        for _ in 0..16 {
+        for _ in 0..24 {
             let p = origin + ray * t;
             let gap = p.y - terrain::height(p.x, p.z);
             if gap.abs() < 0.2 {
@@ -992,10 +1016,23 @@ impl WildforgeGame {
             self.clear_walk();
         }
         let dir = if blocked {
+            self.hold_enemy = None;
             Vector2::ZERO
         } else {
             self.steer(delta, self.input.direction())
         };
+        self.attack_repeat -= delta;
+        if !blocked
+            && self.hold_enemy.is_some()
+            && self.playing()
+            && Input::singleton().is_mouse_button_pressed(MouseButton::LEFT)
+            && self.attack_repeat <= 0.0
+        {
+            self.attack_repeat = 0.28;
+            self.attack("light");
+        } else if !Input::singleton().is_mouse_button_pressed(MouseButton::LEFT) {
+            self.hold_enemy = None;
+        }
         let changed = (dir - self.sent_dir).length() > 0.06
             || (dir.length() < 0.01) != (self.sent_dir.length() < 0.01);
         if changed {
@@ -1014,7 +1051,7 @@ impl WildforgeGame {
                 }
                 Command::Dodge => {
                     self.clear_walk();
-                    let d = self.sent_dir;
+                    let d = self.dodge_dir();
                     json!({ "t": "dodge", "dx": d.x, "dy": d.y })
                 }
                 Command::Block(on) => json!({ "t": "block", "opt": if on { "on" } else { "off" } }),

@@ -2,7 +2,7 @@
   "size": 512,
   "town_radius": 10,
   "spawn_safe_radius": 36,
-  "enemy_count": 1100,
+  "enemy_count": 1650,
   "enemy_respawn": 20,
   "max_inventory": 36,
   "gold_per_level": [1, 4],

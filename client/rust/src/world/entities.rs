@@ -895,7 +895,7 @@ impl Entities {
                 return;
             }
             let sp = cam.unproject_position(mid);
-            let radius = 48.0 * a.scale.max(0.8);
+            let radius = 58.0 * a.scale.max(0.8);
             let d = sp.distance_to(screen);
             if d < radius && best.as_ref().is_none_or(|b| d < b.0) {
                 best = Some((d, p));

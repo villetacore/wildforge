@@ -2,7 +2,7 @@
   {
     "id": "crystal", "name": "Crystal Cluster", "item": "crystal", "tool": "pickaxe", "min_tier": 2,
     "charges": 2, "respawn": 180, "model": "crystal", "texture": "crystal", "color": "#7fe3ff",
-    "min_distance": 0.3, "spawn": [ { "terrain": "rocky", "chance": 0.04 }, { "terrain": "snow", "chance": 0.006 } ]
+    "min_distance": 0.3, "spawn": [ { "terrain": "rocky", "chance": 0.04 }, { "terrain": "snow", "chance": 0.006 }, { "terrain": "heather", "chance": 0.012 }, { "terrain": "clay", "chance": 0.008 } ]
   },
   {
     "id": "adamant", "name": "Adamantite Vein", "item": "adamant_ore", "tool": "pickaxe", "min_tier": 3,
@@ -17,27 +17,27 @@
   {
     "id": "silver", "name": "Silver Vein", "item": "silver_ore", "tool": "pickaxe", "min_tier": 2,
     "charges": 3, "respawn": 160, "model": "ore", "texture": "iron_ore", "color": "#e8f0ff",
-    "min_distance": 0.0, "zones": ["dunes", "peaks"], "spawn": [ { "terrain": "rocky", "chance": 0.05 }, { "terrain": "sand", "chance": 0.002 } ]
+    "min_distance": 0.0, "zones": ["dunes", "peaks", "badlands", "highland"], "spawn": [ { "terrain": "rocky", "chance": 0.05 }, { "terrain": "sand", "chance": 0.002 }, { "terrain": "clay", "chance": 0.02 }, { "terrain": "heather", "chance": 0.004 } ]
   },
   {
     "id": "iron", "name": "Iron Vein", "item": "iron_ore", "tool": "pickaxe", "min_tier": 1,
     "charges": 3, "respawn": 120, "model": "ore", "texture": "iron_ore", "color": "#c8703a",
-    "min_distance": 0.0, "spawn": [ { "terrain": "rocky", "chance": 0.08 } ]
+    "min_distance": 0.0, "spawn": [ { "terrain": "rocky", "chance": 0.08 }, { "terrain": "clay", "chance": 0.05 }, { "terrain": "pebble", "chance": 0.02 } ]
   },
   {
     "id": "copper", "name": "Copper Vein", "item": "copper_ore", "tool": "pickaxe", "min_tier": 1,
     "charges": 3, "respawn": 100, "model": "ore", "texture": "iron_ore", "color": "#e08a4a",
-    "min_distance": 0.0, "zones": ["vale", "weald", "mire"], "spawn": [ { "terrain": "rocky", "chance": 0.1 }, { "terrain": "grass", "chance": 0.002 } ]
+    "min_distance": 0.0, "zones": ["vale", "weald", "mire", "coast", "highland", "savanna"], "spawn": [ { "terrain": "rocky", "chance": 0.1 }, { "terrain": "grass", "chance": 0.002 }, { "terrain": "heather", "chance": 0.02 }, { "terrain": "pebble", "chance": 0.015 }, { "terrain": "steppe", "chance": 0.004 } ]
   },
   {
     "id": "rock", "name": "Rock", "item": "stone", "tool": "pickaxe", "min_tier": 1,
     "charges": 3, "respawn": 90, "model": "rock", "texture": "stone", "color": "#9a9a9a",
-    "min_distance": 0.0, "spawn": [ { "terrain": "rocky", "chance": 0.25 }, { "terrain": "grass", "chance": 0.005 }, { "terrain": "snow", "chance": 0.01 }, { "terrain": "ash", "chance": 0.02 }, { "terrain": "sand", "chance": 0.004 } ]
+    "min_distance": 0.0, "spawn": [ { "terrain": "rocky", "chance": 0.25 }, { "terrain": "grass", "chance": 0.005 }, { "terrain": "snow", "chance": 0.01 }, { "terrain": "ash", "chance": 0.02 }, { "terrain": "sand", "chance": 0.004 }, { "terrain": "heather", "chance": 0.04 }, { "terrain": "clay", "chance": 0.08 }, { "terrain": "pebble", "chance": 0.06 }, { "terrain": "steppe", "chance": 0.008 }, { "terrain": "taiga", "chance": 0.01 } ]
   },
   {
     "id": "herb", "name": "Bloodmoss", "item": "herb", "tool": "", "min_tier": 0,
     "charges": 1, "respawn": 120, "model": "herb", "texture": "leaves", "color": "#c04a6a",
-    "min_distance": 0.0, "spawn": [ { "terrain": "grass", "chance": 0.006 }, { "terrain": "forest", "chance": 0.012 }, { "terrain": "swamp", "chance": 0.02 } ]
+    "min_distance": 0.0, "spawn": [ { "terrain": "grass", "chance": 0.006 }, { "terrain": "forest", "chance": 0.012 }, { "terrain": "swamp", "chance": 0.02 }, { "terrain": "heather", "chance": 0.018 }, { "terrain": "taiga", "chance": 0.01 }, { "terrain": "steppe", "chance": 0.008 }, { "terrain": "pebble", "chance": 0.006 } ]
   },
   {
     "id": "elder", "name": "Elder Pine", "item": "elderwood", "tool": "axe", "min_tier": 3,
@@ -47,7 +47,7 @@
   {
     "id": "pine", "name": "Snow Pine", "item": "wood", "tool": "axe", "min_tier": 0,
     "charges": 4, "respawn": 70, "model": "pine", "texture": "bark", "color": "#2a4a3a",
-    "min_distance": 0.0, "spawn": [ { "terrain": "snow", "chance": 0.07 } ]
+    "min_distance": 0.0, "spawn": [ { "terrain": "snow", "chance": 0.07 }, { "terrain": "taiga", "chance": 0.12 } ]
   },
   {
     "id": "yew", "name": "Yew Tree", "item": "yew_wood", "tool": "axe", "min_tier": 2,
@@ -67,11 +67,11 @@
   {
     "id": "palm", "name": "Palm", "item": "wood", "tool": "axe", "min_tier": 0,
     "charges": 3, "respawn": 80, "model": "palm", "texture": "bark", "color": "#4a8a3a",
-    "min_distance": 0.0, "zones": ["dunes"], "spawn": [ { "terrain": "sand", "chance": 0.008 }, { "terrain": "grass", "chance": 0.03 } ]
+    "min_distance": 0.0, "zones": ["dunes", "coast", "savanna"], "spawn": [ { "terrain": "sand", "chance": 0.008 }, { "terrain": "grass", "chance": 0.03 }, { "terrain": "pebble", "chance": 0.012 }, { "terrain": "steppe", "chance": 0.01 } ]
   },
   {
     "id": "tree", "name": "Tree", "item": "wood", "tool": "axe", "min_tier": 0,
     "charges": 4, "respawn": 60, "model": "tree", "texture": "bark", "color": "#2f6b2a",
-    "min_distance": 0.0, "spawn": [ { "terrain": "forest", "chance": 0.35 }, { "terrain": "grass", "chance": 0.02 } ]
+    "min_distance": 0.0, "spawn": [ { "terrain": "forest", "chance": 0.35 }, { "terrain": "grass", "chance": 0.02 }, { "terrain": "taiga", "chance": 0.22 }, { "terrain": "heather", "chance": 0.015 }, { "terrain": "steppe", "chance": 0.012 } ]
   }
 ]

@@ -18,7 +18,7 @@ pub const LAVA: u8 = 15;
 const CHUNK: usize = 32;
 
 /// Texture used for each terrain code sent by the server.
-pub const TERRAIN_TEXTURES: [&str; 18] = [
+pub const TERRAIN_TEXTURES: [&str; 23] = [
     "grass",
     "water",
     "sand",
@@ -37,6 +37,11 @@ pub const TERRAIN_TEXTURES: [&str; 18] = [
     "lava",
     "stone_blocks",
     "cobble",
+    "grass",
+    "forest",
+    "grass",
+    "sand",
+    "rocky",
 ];
 
 /// Relief-map palette shared by the inset and full world map.
@@ -60,9 +65,30 @@ pub fn terrain_color(code: u8) -> Color {
         15 => (164, 60, 39),
         16 => (234, 196, 124),
         17 => (141, 122, 102),
+        18 => (138, 122, 158),
+        19 => (58, 86, 78),
+        20 => (176, 158, 78),
+        21 => (168, 92, 62),
+        22 => (132, 138, 136),
         _ => return Color::MAGENTA,
     };
     Color::from_rgba8(r, g, b, 255)
+}
+
+fn terrain_look(code: u8) -> (Color, f32, f32) {
+    match code {
+        10 => (Color::from_rgb(1.02, 1.04, 1.08), 0.35, 1.0),
+        11 => (Color::from_rgb(0.92, 1.0, 0.9), 0.55, 0.0),
+        12 => (Color::from_rgb(1.05, 0.92, 0.86), 0.05, 0.0),
+        15 => (Color::WHITE, 0.0, 0.0),
+        18 => (Color::from_rgb(1.08, 0.96, 1.16), 0.08, 0.0),
+        19 => (Color::from_rgb(0.82, 0.96, 0.92), 0.18, 0.0),
+        20 => (Color::from_rgb(1.18, 1.08, 0.72), 0.0, 0.0),
+        21 => (Color::from_rgb(1.22, 0.86, 0.68), 0.0, 0.0),
+        22 => (Color::from_rgb(0.92, 0.98, 1.02), 0.42, 0.0),
+        2 => (Color::from_rgb(1.06, 1.0, 0.9), 0.0, 0.0),
+        _ => (Color::WHITE, 0.0, 0.0),
+    }
 }
 
 /// Shared by ground and lava: dither away fragments that sit in front of an
@@ -117,14 +143,25 @@ const TERRAIN_SHADER: &str = r#"
 shader_type spatial;
 render_mode cull_disabled, specular_schlick_ggx;
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec3 tint = vec3(1.0);
+uniform float wet = 0.0;
+uniform float sparkle = 0.0;
 CUT_PLACEHOLDER
 void vertex() {
     world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 void fragment() {
-    ALBEDO = texture(albedo_tex, UV).rgb * COLOR.rgb;
-    ROUGHNESS = 0.98;
-    SPECULAR = 0.12;
+    vec3 tex = texture(albedo_tex, UV).rgb;
+    float macro = 0.90 + 0.10 * sin(world_pos.x * 0.19 + world_pos.z * 0.14)
+        * cos(world_pos.z * 0.11 - world_pos.x * 0.07);
+    float slope = 1.0 - clamp(NORMAL.y, 0.0, 1.0);
+    ALBEDO = tex * COLOR.rgb * tint * macro * (1.0 - slope * 0.32);
+    if (sparkle > 0.5) {
+        float n = fract(sin(dot(floor(world_pos.xz * 7.0), vec2(12.9898, 78.233))) * 43758.5453);
+        ALBEDO += vec3(0.22, 0.24, 0.28) * step(0.965, n);
+    }
+    ROUGHNESS = mix(0.96, 0.38, wet);
+    SPECULAR = mix(0.14, 0.62, wet);
     METALLIC = 0.0;
     cut_occluder(FRAGCOORD.xy);
 }
@@ -145,10 +182,15 @@ void fragment() {
     vec2 uv = UV;
     vec2 shift = vec2(sin(uv.y * 8.0 + TIME * 0.8) * 0.012, -TIME * 0.021);
     vec3 paint = texture(river, uv * 1.6 + shift).rgb;
-    ALBEDO = paint * (0.9 + wave * 0.10);
-    ROUGHNESS = 0.06;
+    float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 2.2);
+    vec3 deep = paint * vec3(0.42, 0.62, 0.72);
+    vec3 sky = vec3(0.55, 0.72, 0.84);
+    ALBEDO = mix(deep, sky, fres * 0.55) * (0.92 + wave * 0.12);
+    float foam = smoothstep(0.28, 0.78, wave) * 0.22;
+    ALBEDO = mix(ALBEDO, vec3(0.86, 0.92, 0.95), foam);
+    ROUGHNESS = mix(0.08, 0.22, foam);
     METALLIC = 0.0;
-    SPECULAR = 0.8;
+    SPECULAR = 0.9;
 }
 "#;
 
@@ -186,6 +228,13 @@ fn cut_material(
     mat
 }
 
+fn paint_ground(mat: &mut Gd<ShaderMaterial>, code: u8) {
+    let (tint, wet, sparkle) = terrain_look(code);
+    mat.set_shader_parameter("tint", &tint.to_variant());
+    mat.set_shader_parameter("wet", &wet.to_variant());
+    mat.set_shader_parameter("sparkle", &sparkle.to_variant());
+}
+
 fn apply_cut(mat: &mut Gd<ShaderMaterial>, actors: &PackedVector3Array, count: i32, view: Basis) {
     mat.set_shader_parameter("cam_right", &view.col_a().to_variant());
     mat.set_shader_parameter("cam_up", &view.col_b().to_variant());
@@ -197,7 +246,11 @@ fn apply_cut(mat: &mut Gd<ShaderMaterial>, actors: &PackedVector3Array, count: i
 fn shade(x: usize, y: usize) -> f32 {
     let h = (x as u32).wrapping_mul(73_856_093) ^ (y as u32).wrapping_mul(19_349_663);
     let h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
-    0.9 + ((h >> 16) & 0xFF) as f32 / 255.0 * 0.16
+    let grain = 0.9 + ((h >> 16) & 0xFF) as f32 / 255.0 * 0.16;
+    let dx = height(x as f32 + 1.0, y as f32) - height(x as f32 - 1.0, y as f32);
+    let dy = height(x as f32, y as f32 + 1.0) - height(x as f32, y as f32 - 1.0);
+    let slope = (dx * dx + dy * dy).sqrt();
+    (grain * (1.0 - (slope * 0.18).min(0.28))).clamp(0.62, 1.08)
 }
 
 pub fn in_dungeon(dungeons: &[DungeonInfo], x: usize, y: usize) -> bool {
@@ -233,11 +286,13 @@ impl Terrain {
         terrain_shader.set_code(&with_cut(TERRAIN_SHADER));
         let mats: Vec<_> = (0..TERRAIN_TEXTURES.len())
             .map(|code| {
-                cut_material(
+                let mut mat = cut_material(
                     &terrain_shader,
                     "albedo_tex",
                     &lib.scenery().terrain_texture(code),
-                )
+                );
+                paint_ground(&mut mat, code as u8);
+                mat
             })
             .collect();
         let mut lava_shader = Shader::new_gd();

@@ -47,8 +47,10 @@ impl Scenery {
     }
 
     fn terrain_swatch_index(&self, code: usize) -> usize {
-        const SWATCH: [usize; 18] = [0, 1, 2, 3, 4, 5, 6, 7, 7, 7, 8, 9, 10, 11, 11, 13, 14, 11];
-        SWATCH[code]
+        const SWATCH: [usize; 23] = [
+            0, 1, 2, 3, 4, 5, 6, 7, 7, 7, 8, 9, 10, 11, 11, 13, 14, 11, 0, 3, 0, 2, 5,
+        ];
+        SWATCH[code.min(SWATCH.len() - 1)]
     }
 
     pub fn nature(&self, index: usize, size: Vector2) -> Part {

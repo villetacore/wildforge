@@ -24,24 +24,29 @@ pub fn build(parent: &mut Gd<Node3D>) -> Lighting {
     env.set_sky(&sky);
     env.set_ambient_source(AmbientSource::COLOR);
     env.set_tonemapper(ToneMapper::ACES);
-    env.set_tonemap_exposure(1.05);
+    env.set_tonemap_exposure(1.08);
     env.set_fog_enabled(true);
-    env.set_fog_sky_affect(0.35);
+    env.set_fog_sky_affect(0.42);
+    env.set_fog_aerial_perspective(0.35);
     env.set_ssao_enabled(true);
-    env.set_ssao_radius(1.2);
-    env.set_ssao_intensity(1.6);
+    env.set_ssao_radius(1.55);
+    env.set_ssao_intensity(2.05);
+    env.set_ssil_enabled(true);
+    env.set_ssil_radius(2.4);
+    env.set_ssil_intensity(0.85);
     env.set_glow_enabled(true);
-    env.set_glow_intensity(0.7);
-    env.set_glow_bloom(0.06);
-    env.set_glow_hdr_bleed_threshold(0.9);
+    env.set_glow_intensity(0.82);
+    env.set_glow_bloom(0.08);
+    env.set_glow_hdr_bleed_threshold(0.82);
     env.set_glow_blend_mode(GlowBlendMode::SOFTLIGHT);
     env.set_adjustment_enabled(true);
-    env.set_adjustment_saturation(1.0);
-    env.set_adjustment_contrast(1.08);
+    env.set_adjustment_saturation(1.06);
+    env.set_adjustment_contrast(1.1);
     env.set_volumetric_fog_enabled(true);
-    env.set_volumetric_fog_density(0.0025);
-    env.set_volumetric_fog_anisotropy(0.6);
-    env.set_volumetric_fog_length(80.0);
+    env.set_volumetric_fog_density(0.0032);
+    env.set_volumetric_fog_anisotropy(0.55);
+    env.set_volumetric_fog_length(96.0);
+    env.set_volumetric_fog_ambient_inject(0.35);
 
     let mut we = WorldEnvironment::new_alloc();
     we.set_environment(&env);
@@ -49,9 +54,9 @@ pub fn build(parent: &mut Gd<Node3D>) -> Lighting {
 
     let mut sun = DirectionalLight3D::new_alloc();
     sun.set_shadow(true);
-    sun.set_param(Param::SHADOW_MAX_DISTANCE, 60.0);
+    sun.set_param(Param::SHADOW_MAX_DISTANCE, 84.0);
     sun.set_shadow_mode(ShadowMode::PARALLEL_4_SPLITS);
-    sun.set_param(Param::SHADOW_BLUR, 1.5);
+    sun.set_param(Param::SHADOW_BLUR, 1.15);
     sun.set_bake_mode(BakeMode::DISABLED);
     parent.add_child(&sun);
 
@@ -148,7 +153,7 @@ impl Lighting {
         let warm = Color::from_rgb(1.0, 0.62, 0.38);
         let noon = Color::from_rgb(1.0, 0.95, 0.86);
         self.sun.set_color(lerp_c(noon, warm, dusk));
-        self.sun.set_param(Param::ENERGY, 1.25 * day);
+        self.sun.set_param(Param::ENERGY, 1.38 * day);
         self.moon.set_visible(self.night > 0.2);
         self.moon
             .set_rotation(Vector3::new(-0.9, angle - PI * 0.5, 0.0));
@@ -162,7 +167,7 @@ impl Lighting {
         ));
 
         let night_sky = Color::from_rgb(0.02, 0.03, 0.08);
-        let day_top = Color::from_rgb(0.24, 0.42, 0.72);
+        let day_top = Color::from_rgb(0.22, 0.46, 0.78);
         let day_horizon = lerp_c(Color::from_rgb(0.68, 0.76, 0.86), self.fog, 0.4);
         let dusk_horizon = Color::from_rgb(0.95, 0.55, 0.35);
         let night_sky = lerp_c(night_sky, Color::from_rgb(0.16, 0.02, 0.03), blood);

@@ -230,8 +230,12 @@ impl WorldView {
                     let d = match z.biome.as_str() {
                         "swamp" => 0.02,
                         "ash" => 0.016,
+                        "coast" => 0.014,
+                        "taiga" => 0.013,
                         "snow" => 0.011,
-                        "forest" => 0.01,
+                        "forest" | "highland" => 0.01,
+                        "badlands" => 0.009,
+                        "savanna" => 0.007,
                         _ => 0.006,
                     };
                     (parse_color(&z.fog), parse_color(&z.ambient), d)

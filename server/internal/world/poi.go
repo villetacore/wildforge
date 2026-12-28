@@ -42,7 +42,12 @@ const DimensionSize = 84
 // The squares sit in the ocean along the edges, out of sight of the coast.
 func (w *World) Slots() []Slot {
 	n, s := w.Size, DungeonSize
-	zone := [][2]int{{2, 2}, {n - s - 2, 2}, {2, n - s - 2}, {n - s - 2, n - s - 2}, {n/2 - s/2 - 60, 2}, {n/2 - s/2 + 60, n - s - 2}}
+	zone := [][2]int{
+		{2, 2}, {n - s - 2, 2}, {2, n - s - 2}, {n - s - 2, n - s - 2},
+		{n/2 - s/2 - 60, 2}, {n/2 - s/2 + 60, n - s - 2},
+		{150, n - s - 2}, {210, n - s - 2}, {350, n - s - 2},
+		{2, 300}, {2, 370},
+	}
 	caves := [][2]int{{62, 2}, {n/2 - 24, 2}, {n/2 + 44, 2}, {n - 132, 2}}
 	dims := [][2]int{{62, n - DimensionSize - 2}, {n - DimensionSize - 2, n / 6}}
 	var zi, ci, di int
@@ -83,6 +88,16 @@ func biomeGround(biome string) Terrain {
 		return Swamp
 	case "desert":
 		return Sand
+	case "coast":
+		return Pebble
+	case "taiga":
+		return Taiga
+	case "highland":
+		return Heather
+	case "savanna":
+		return Steppe
+	case "badlands":
+		return Clay
 	}
 	return Grass
 }
@@ -141,6 +156,22 @@ func (w *World) placePOIs() {
 				w.joinRoad(x, y, roadDist[w.Index(x, y)])
 			}
 		}
+		for extra := 0; extra < 10; extra++ {
+			have := 0
+			for _, p := range w.POIs {
+				if p.Zone == zi {
+					have++
+				}
+			}
+			if have >= 5 {
+				break
+			}
+			x, y, ok := w.findPOISpot(zi, "ruins", roadDist, r)
+			if !ok {
+				break
+			}
+			w.stampPOI(w.pack.POIKind("ruins"), zi, x, y, -1, r)
+		}
 	}
 }
 
@@ -172,47 +203,56 @@ func (w *World) findPOISpot(zi int, kind string, roadDist []int, r *rand.Rand) (
 	case "cave", "cult_camp", "hermit", "rift":
 		desired = 40
 	}
-	for try, viable := 0, 0; try < 660 && viable < 22; try++ {
-		a := r.Float64() * 2 * math.Pi
-		d := t.R + 16 + r.Float64()*134
-		x, y := int(t.X+math.Cos(a)*d), int(t.Y+math.Sin(a)*d)
+	consider := func(x, y int) {
 		if x < 12 || y < 12 || x >= w.Size-12 || y >= w.Size-12 || int(w.Zone[w.Index(x, y)]) != zi {
-			continue
+			return
 		}
-		if w.inSlot(x, y, 10) || w.landScore(x, y, 6) < 1 {
-			continue
+		if w.inSlot(x, y, 10) || w.landScore(x, y, 6) < 0.85 {
+			return
 		}
-		ok := true
 		for _, o := range w.Towns {
-			if math.Hypot(float64(x)-o.X, float64(y)-o.Y) < o.R+14 {
-				ok = false
+			if math.Hypot(float64(x)-o.X, float64(y)-o.Y) < o.R+12 {
+				return
 			}
 		}
 		for _, p := range w.POIs {
-			if math.Hypot(float64(x)-p.X, float64(y)-p.Y) < 26 {
-				ok = false
+			if math.Hypot(float64(x)-p.X, float64(y)-p.Y) < 18 {
+				return
 			}
 		}
-		for oy := -6; oy <= 6 && ok; oy++ {
+		for oy := -6; oy <= 6; oy++ {
 			for ox := -6; ox <= 6; ox++ {
 				if c := w.at(x+ox, y+oy); c == Building || c == Portal || c == Bridge || c == CityWall {
-					ok = false
-					break
+					return
 				}
 			}
 		}
-		if ok {
+		road := roadDist[w.Index(x, y)]
+		score := float64(abs(road-desired)) + r.Float64()*12
+		if kind == "farm" {
+			score += math.Abs(math.Abs(float64(x)-w.RiverX(y))-16) * .16
+		}
+		if kind == "lodge" && (w.at(x, y) == Forest || w.at(x, y) == Taiga) {
+			score *= .68
+		}
+		if score < best {
+			best, bestX, bestY = score, x, y
+		}
+	}
+	for try, viable := 0, 0; try < 1400 && viable < 28; try++ {
+		a := r.Float64() * 2 * math.Pi
+		d := t.R + 14 + r.Float64()*150
+		x, y := int(t.X+math.Cos(a)*d), int(t.Y+math.Sin(a)*d)
+		before := best
+		consider(x, y)
+		if best < before {
 			viable++
-			road := roadDist[w.Index(x, y)]
-			score := float64(abs(road-desired)) + r.Float64()*12
-			if kind == "farm" {
-				score += math.Abs(math.Abs(float64(x)-w.RiverX(y))-16) * .16
-			}
-			if kind == "lodge" && w.at(x, y) == Forest {
-				score *= .68
-			}
-			if score < best {
-				best, bestX, bestY = score, x, y
+		}
+	}
+	if math.IsInf(best, 1) {
+		for y := 12; y < w.Size-12; y += 4 {
+			for x := 12; x < w.Size-12; x += 4 {
+				consider(x, y)
 			}
 		}
 	}

@@ -54,7 +54,7 @@ impl CameraRig {
     }
 
     pub fn zoom(&mut self, steps: f32) {
-        self.target_size = (self.target_size * 1.12f32.powf(steps)).clamp(MIN_SIZE, MAX_SIZE);
+        self.target_size = (self.target_size * 1.08f32.powf(steps)).clamp(MIN_SIZE, MAX_SIZE);
     }
 
     /// Adds screen shake (0..1).
@@ -82,7 +82,7 @@ impl CameraRig {
             self.focus = target;
             self.snapped = true;
         }
-        self.focus = self.focus.lerp(target, 1.0 - (-delta * 10.0).exp());
+        self.focus = self.focus.lerp(target, 1.0 - (-delta * 14.0).exp());
         let underground = target.y < -5.0;
         let want = if underground {
             self.target_size.min(10.0)

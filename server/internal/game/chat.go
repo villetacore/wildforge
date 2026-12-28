@@ -36,7 +36,7 @@ func (g *Game) chat(p *Player, text string) {
 			c.Level, c.XP, XPForNext(c.Level), int(p.S.Atk), int(p.S.Def), int(p.S.SP), c.Gold, c.Kills, c.Bosses))
 		return
 	case "/help":
-		p.system("WASD move along isometric tile axes, wheel zoom, LMB/RMB attack, Space jump, Q block, " +
+		p.system("WASD move, wheel zoom, LMB attack or walk, hold LMB to keep striking, RMB heavy attack, MMB gather, Space jump, Q block, Alt dodge, " +
 			"V potion, R F G T Z X spells, E interact, Y tame, 1-9 items, C craft, K character, B spells, " +
 			"H pets, J reputation, L contracts, I inventory, M map, Enter chat. " +
 			"Commands: /who /stats /help /stuck /w <player> <message>")

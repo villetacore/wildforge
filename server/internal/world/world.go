@@ -11,7 +11,7 @@ import (
 )
 
 // LayoutVersion changes when persistent surface coordinates are regenerated.
-const LayoutVersion = 2
+const LayoutVersion = 3
 
 type Terrain uint8
 
@@ -34,11 +34,25 @@ const (
 	Lava
 	Bridge
 	CityWall
+	Heather
+	Taiga
+	Steppe
+	Clay
+	Pebble
 )
 
 var terrainNames = map[string]Terrain{
 	"grass": Grass, "water": Water, "sand": Sand, "forest": Forest, "road": Road, "rocky": Rocky,
 	"snow": Snow, "swamp": Swamp, "ash": Ash, "cobble": Cobble,
+	"heather": Heather, "taiga": Taiga, "steppe": Steppe, "clay": Clay, "pebble": Pebble,
+}
+
+func gatherable(t Terrain) bool {
+	switch t {
+	case Grass, Sand, Forest, Rocky, Snow, Swamp, Ash, Heather, Taiga, Steppe, Clay, Pebble:
+		return true
+	}
+	return false
 }
 
 // TownInfo describes a settlement: a safe zone without monsters or resources.
@@ -177,6 +191,55 @@ func biomeTerrain(biome string, e, moist, rock, x, y float64, seed uint32) Terra
 			return Grass
 		}
 		return Sand
+	case "coast":
+		if e < 0.40 {
+			return Pebble
+		}
+		if crest > 0.7 {
+			return Rocky
+		}
+		if moist > 0.58 {
+			return Grass
+		}
+		return Pebble
+	case "taiga":
+		if crest > 0.62 {
+			return Rocky
+		}
+		if moist < 0.38 {
+			return Snow
+		}
+		if FBM(x/18, y/18, seed^0x7A16) > 0.74 {
+			return Heather
+		}
+		return Taiga
+	case "highland":
+		if crest > 0.55 {
+			return Rocky
+		}
+		if moist > 0.64 {
+			return Forest
+		}
+		return Heather
+	case "savanna":
+		if crest > 0.8 {
+			return Rocky
+		}
+		if moist > 0.7 {
+			return Grass
+		}
+		if FBM(x/20, y/20, seed^0x5A7A) > 0.78 {
+			return Sand
+		}
+		return Steppe
+	case "badlands":
+		if lavaVein(x, y, seed^0xBAD) > 0.86 {
+			return Rocky
+		}
+		if crest > 0.5 || rock > 0.62 {
+			return Clay
+		}
+		return Sand
 	default: // meadow
 		grove := FBM(x/24+3*FBM(x/8, y/8, seed), y/24, seed^0x6907)
 		if grove > 0.66 {
@@ -226,6 +289,16 @@ func (w *World) zoneAt(x, y int) int {
 			score += 0.26 * (1 - smoothstep(fx/0.42)) * smoothstep((fy-0.5)/0.14)
 		case "desert":
 			score += 0.28 * smoothstep((fy-0.6)/0.14) * smoothstep((fx-0.4)/0.18)
+		case "coast":
+			score += 0.34 * (1 - smoothstep(fx/0.28)) * (1 - smoothstep(math.Abs(fy-0.5)/0.22))
+		case "taiga":
+			score += 0.3 * (1 - smoothstep((fy-0.04)/0.2)) * (1 - smoothstep(math.Abs(fx-0.4)/0.22))
+		case "highland":
+			score += 0.3 * smoothstep((fx-0.62)/0.12) * (1 - smoothstep((fy-0.08)/0.22))
+		case "savanna":
+			score += 0.28 * smoothstep((fy-0.62)/0.12) * (1 - smoothstep(math.Abs(fx-0.42)/0.2))
+		case "badlands":
+			score += 0.3 * smoothstep((fx-0.68)/0.12) * smoothstep((fy-0.52)/0.12)
 		default:
 			score += 0.22 * (1 - smoothstep(river/0.05))
 			score += 0.2 * (1 - smoothstep(d/0.25))
@@ -351,7 +424,7 @@ func (w *World) scatterNodes() {
 		for x := 1; x < n-1; x++ {
 			idx := y*n + x
 			t := w.Terrain[idx]
-			if t == Water || t == Road || t >= Wall && t != Snow && t != Swamp && t != Ash {
+			if t == Road || !gatherable(t) {
 				continue
 			}
 			if _, inTown := w.TownAt(float64(x)+.5, float64(y)+.5); inTown || w.Underground(float64(x), float64(y)) || w.nearPortal(x, y) {
@@ -527,6 +600,20 @@ func landform(x, y float64, biome string, seed uint32) float64 {
 		return math.Max(0, step*3.2+crest*0.5-trench*1.6)
 	case "swamp":
 		return n * 0.35
+	case "coast":
+		cliff := smoothstep((crest - 0.55) / 0.2)
+		return n*0.7 + cliff*2.6
+	case "taiga":
+		fold := math.Abs(math.Sin(x/18 + (n-0.5)*4.2 + math.Sin(y/21)))
+		return fold*1.8 + crest*1.4 + n*0.5
+	case "highland":
+		return crest*3.4 + n*1.2
+	case "savanna":
+		return n*0.9 + crest*0.45
+	case "badlands":
+		mesa := smoothstep((crest - 0.58) / 0.16)
+		gully := math.Exp(-math.Pow(math.Sin(x/17+y/23), 2) / 0.05)
+		return math.Max(0.15, n*1.1+mesa*3.4-gully*1.3)
 	default:
 		return n*1.4 + crest*0.7
 	}

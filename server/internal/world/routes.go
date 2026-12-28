@@ -37,6 +37,10 @@ func (w *World) layRoads() {
 	network := [][2]string{
 		{"vale", "weald"}, {"vale", "mire"}, {"vale", "dunes"},
 		{"weald", "peaks"}, {"dunes", "ash"}, {"peaks", "ash"},
+		{"vale", "coast"}, {"vale", "taiga"}, {"vale", "savanna"},
+		{"weald", "coast"}, {"peaks", "taiga"}, {"peaks", "highland"},
+		{"ash", "highland"}, {"ash", "badlands"}, {"dunes", "savanna"},
+		{"dunes", "badlands"}, {"mire", "coast"}, {"mire", "savanna"},
 	}
 	for _, link := range network {
 		start, startOK := byID[link[0]]
@@ -116,9 +120,9 @@ func (w *World) roadCost(p gridPoint) int {
 	switch w.at(p.x, p.y) {
 	case Road, Bridge, Cobble:
 		return 1
-	case Grass, Sand, Ash:
+	case Grass, Sand, Ash, Heather, Steppe, Pebble, Clay:
 		return 3
-	case Forest, Snow:
+	case Forest, Snow, Taiga:
 		return 5
 	case Rocky, Swamp:
 		return 8
