@@ -108,7 +108,7 @@ impl Session {
     pub fn count(&self, item: &str) -> i32 {
         self.inventory
             .iter()
-            .filter(|s| s.item == item && s.g.is_none())
+            .filter(|s| s.qty > 0 && s.item == item && s.g.is_none())
             .map(|s| s.qty)
             .sum()
     }

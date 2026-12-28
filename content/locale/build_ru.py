@@ -430,6 +430,7 @@ add({
     "Stamina": "Выносливость", "attribute points": "очков характеристик", "perk points": "очков перков",
     "World map": "Карта мира", "Message": "Сообщение",
     "Left click uses or equips. Drag to rearrange 1–9. Right click drops.": "Левый клик — использовать или надеть. Перетащите, чтобы разложить на 1–9. Правый клик — выбросить.",
+    "LMB pick up / place · drag to move · RMB use or equip · Shift+RMB drop": "ЛКМ взять / положить · перетащить · ПКМ использовать или надеть · Shift+ПКМ выбросить",
     "Abandon": "Отказаться",
     "attribute / ": "атрибутов / ", "perk points — press K": "перков — нажмите K", "— level": "— уровень",
     "You died and lost": "Вы погибли и потеряли", "gold. Respawned in Velhrad.": "золота. Вы воскресли в Велграде.",

@@ -101,6 +101,25 @@ func TestInventoryStacksAndLimits(t *testing.T) {
 	}
 }
 
+func TestInventoryKeepsSlotPositions(t *testing.T) {
+	g, p := newTestGame(t)
+	p.Ch.Inventory = nil
+	inv := p.Ch.inv(g.pack)
+	inv.Add("wood", 4)
+	inv.Add("stone", 2)
+	g.swapItems(p, 1, 8)
+	if p.Ch.Inventory[1].Item != "" || p.Ch.Inventory[8].Item != "stone" {
+		t.Fatalf("swap left slots %+v %+v", p.Ch.Inventory[1], p.Ch.Inventory[8])
+	}
+	g.useItem(p, 0)
+	if p.Ch.Inventory[0].Item != "wood" || p.Ch.Inventory[8].Item != "stone" {
+		t.Fatalf("using a material moved other slots: %+v", p.Ch.Inventory[:9])
+	}
+	if len(p.Ch.Inventory) != g.pack.World.MaxInventory {
+		t.Fatalf("bag size = %d", len(p.Ch.Inventory))
+	}
+}
+
 func TestCraftingConsumesIngredients(t *testing.T) {
 	g, p := newTestGame(t)
 	p.Ch.Inventory = nil
@@ -233,7 +252,13 @@ func TestGearGenerationAndEquip(t *testing.T) {
 		t.Fatal("weapon did not raise attack")
 	}
 	g.unequip(p, "weapon")
-	if p.Ch.Equip["weapon"] != nil || len(p.Ch.Inventory) != 1 {
+	held := 0
+	for _, s := range p.Ch.Inventory {
+		if s.G != nil {
+			held++
+		}
+	}
+	if p.Ch.Equip["weapon"] != nil || held != 1 {
 		t.Fatal("unequip failed")
 	}
 	// Gear survives a save round trip with its stats.
@@ -419,7 +444,7 @@ func TestForgeEngraveAndEnchant(t *testing.T) {
 	p.Ch.Gold = 5000
 	p.Ch.inv(g.pack).Add("iron_ore", 10)
 	g.talk(p, protocol.ClientMsg{T: "talk", NPC: smith.ID, Opt: "forge:sword:iron:2"})
-	if len(p.Ch.Inventory) != 2 || p.Ch.Inventory[1].G == nil {
+	if p.Ch.Inventory[1].G == nil {
 		t.Fatalf("forge failed: %+v", p.Ch.Inventory)
 	}
 	gear := p.Ch.Inventory[1].G

@@ -244,7 +244,7 @@ func (g *Game) forge(p *Player, n *NPC, opt string) {
 			t := forgeTiers[tier]
 			gear := g.genGear(p.Ch.Level, GearSpec{Base: b.ID, Mat: m.ID, Quality: -1, Rarity: -1, QualityBoost: t.quality, RarityBoost: t.rarity, Crafter: p.Name})
 			inv.AddGear(gear)
-			idx := len(p.Ch.Inventory) - 1
+			idx := p.Ch.inv(g.pack).GearIndex(gear)
 			g.changeRep(p, n.Faction, 15)
 			g.addFx("loot", p.Ch.X, p.Ch.Y, "Forged "+gear.Name)
 			d := newDialog(n, "", n.Name, fmt.Sprintf("Sparks fly, steel sings. The smith hands you:\n\n[color=%s]%s[/color]\n%s", gear.Color, gear.Name, strings.Join(gear.Lines, "\n")))

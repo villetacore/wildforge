@@ -328,7 +328,7 @@ func (g *Game) shop(p *Player, n *NPC, opt string) {
 func (g *Game) sellMenu(p *Player, n *NPC, opt string) {
 	if s, ok := strings.CutPrefix(opt, "sell:"); ok {
 		var idx int
-		if _, err := fmt.Sscan(s, &idx); err == nil && idx >= 0 && idx < len(p.Ch.Inventory) {
+		if _, err := fmt.Sscan(s, &idx); err == nil && idx >= 0 && idx < len(p.Ch.Inventory) && !emptySlot(p.Ch.Inventory[idx]) {
 			st, _ := p.Ch.inv(g.pack).TakeAt(idx, 1)
 			gold := g.price(p, n, g.stackValue(&st), true)
 			p.Ch.Gold += gold
@@ -337,6 +337,9 @@ func (g *Game) sellMenu(p *Player, n *NPC, opt string) {
 	}
 	d := newDialog(n, "", n.Name, fmt.Sprintf("What are you selling? You have %d gold.", p.Ch.Gold))
 	for i, s := range p.Ch.Inventory {
+		if emptySlot(s) {
+			continue
+		}
 		v := g.price(p, n, g.stackValue(&s), true)
 		label := fmt.Sprintf("%s ×%d — %dg each", g.stackName(&s), s.Qty, v)
 		if s.Qty == 1 {

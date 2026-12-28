@@ -172,6 +172,7 @@ func (c *Character) normalize(pack *content.Pack) {
 	if c.ActivePet >= len(c.Pets) {
 		c.ActivePet = -1
 	}
+	c.inv(pack).ensure()
 }
 
 func (c *Character) clone() *Character {
@@ -217,28 +218,69 @@ func (c *Character) knows(spell string) bool {
 
 func XPForNext(level int) int { return int(40 * math.Pow(float64(level), 1.6)) }
 
-// ---- inventory: a list of stacks with a slot limit
+// ---- inventory: a fixed grid of slots. Empty slots keep their place so the
+// player can arrange the bag and the 1–9 hotbar.
 
 type inventory struct {
 	c    *Character
 	pack *content.Pack
 }
 
-func (c *Character) inv(pack *content.Pack) inventory { return inventory{c, pack} }
+func (c *Character) inv(pack *content.Pack) inventory {
+	v := inventory{c, pack}
+	v.ensure()
+	return v
+}
+
+func emptySlot(s content.Stack) bool { return s.Qty <= 0 || s.Item == "" }
+
+func (v inventory) ensure() {
+	max := v.pack.World.MaxInventory
+	if max <= 0 {
+		max = 36
+	}
+	if len(v.c.Inventory) > max {
+		v.c.Inventory = v.c.Inventory[:max]
+	}
+	for len(v.c.Inventory) < max {
+		v.c.Inventory = append(v.c.Inventory, content.Stack{})
+	}
+	for i, s := range v.c.Inventory {
+		if emptySlot(s) {
+			v.c.Inventory[i] = content.Stack{}
+		}
+	}
+}
 
 func (v inventory) Count(item string) int {
 	n := 0
 	for _, s := range v.c.Inventory {
-		if s.Item == item && s.G == nil {
+		if !emptySlot(s) && s.Item == item && s.G == nil {
 			n += s.Qty
 		}
 	}
 	return n
 }
 
-func (v inventory) Full() bool { return len(v.c.Inventory) >= v.pack.World.MaxInventory }
+func (v inventory) Full() bool {
+	for _, s := range v.c.Inventory {
+		if emptySlot(s) {
+			return false
+		}
+	}
+	return true
+}
 
-// Add puts items into existing stacks, then new slots. Returns how many did
+func (v inventory) firstEmpty() int {
+	for i, s := range v.c.Inventory {
+		if emptySlot(s) {
+			return i
+		}
+	}
+	return -1
+}
+
+// Add puts items into existing stacks, then empty slots. Returns how many did
 // not fit.
 func (v inventory) Add(item string, qty int) int {
 	def := v.pack.Item(item)
@@ -253,9 +295,13 @@ func (v inventory) Add(item string, qty int) int {
 			qty -= n
 		}
 	}
-	for qty > 0 && len(v.c.Inventory) < v.pack.World.MaxInventory {
+	for qty > 0 {
+		i := v.firstEmpty()
+		if i < 0 {
+			break
+		}
 		n := min(qty, def.Stack)
-		v.c.Inventory = append(v.c.Inventory, content.Stack{Item: item, Qty: n})
+		v.c.Inventory[i] = content.Stack{Item: item, Qty: n}
 		qty -= n
 	}
 	return qty
@@ -263,11 +309,21 @@ func (v inventory) Add(item string, qty int) int {
 
 // AddGear stores a unique generated item. False if there is no room.
 func (v inventory) AddGear(g *content.Gear) bool {
-	if v.Full() {
+	i := v.firstEmpty()
+	if i < 0 {
 		return false
 	}
-	v.c.Inventory = append(v.c.Inventory, content.Stack{Item: "gear:" + g.Base, Qty: 1, G: g})
+	v.c.Inventory[i] = content.Stack{Item: "gear:" + g.Base, Qty: 1, G: g}
 	return true
+}
+
+func (v inventory) GearIndex(g *content.Gear) int {
+	for i, s := range v.c.Inventory {
+		if s.G == g {
+			return i
+		}
+	}
+	return -1
 }
 
 // AddStack adds a stack of any kind (template or gear).
@@ -291,38 +347,35 @@ func (v inventory) Remove(item string, qty int) bool {
 		n := min(qty, s.Qty)
 		s.Qty -= n
 		qty -= n
+		if s.Qty <= 0 {
+			*s = content.Stack{}
+		}
 	}
-	v.compact()
 	return true
 }
 
 // TakeAt removes up to qty from one slot and returns what was taken.
 func (v inventory) TakeAt(index, qty int) (content.Stack, bool) {
-	if index < 0 || index >= len(v.c.Inventory) {
+	if index < 0 || index >= len(v.c.Inventory) || emptySlot(v.c.Inventory[index]) {
 		return content.Stack{}, false
 	}
 	s := &v.c.Inventory[index]
 	n := min(qty, s.Qty)
 	s.Qty -= n
 	out := content.Stack{Item: s.Item, Qty: n, G: s.G}
-	v.compact()
-	return out, n > 0
-}
-
-func (v inventory) compact() {
-	out := v.c.Inventory[:0]
-	for _, s := range v.c.Inventory {
-		if s.Qty > 0 {
-			out = append(out, s)
-		}
+	if s.Qty <= 0 {
+		*s = content.Stack{}
 	}
-	v.c.Inventory = out
+	return out, n > 0
 }
 
 // ToolTier is the best tier of the given tool kind the player carries.
 func (v inventory) ToolTier(tool string) int {
 	best := 0
 	for _, s := range v.c.Inventory {
+		if emptySlot(s) {
+			continue
+		}
 		if it := v.pack.Item(s.Item); it != nil && it.Type == "tool" && it.Tool == tool {
 			best = max(best, it.Tier)
 		}

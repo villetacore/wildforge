@@ -72,6 +72,7 @@ func (g *Game) tickGroundItems() {
 
 // swapItems exchanges two inventory slots. The first nine slots are the hotbar.
 func (g *Game) swapItems(p *Player, a, b int) {
+	p.Ch.inv(g.pack)
 	inv := p.Ch.Inventory
 	if a < 0 || b < 0 || a >= len(inv) || b >= len(inv) || a == b {
 		return
@@ -82,7 +83,8 @@ func (g *Game) swapItems(p *Player, a, b int) {
 // useItem consumes, learns, adopts or equips an inventory slot.
 func (g *Game) useItem(p *Player, index int) {
 	c := p.Ch
-	if index < 0 || index >= len(c.Inventory) {
+	c.inv(g.pack)
+	if index < 0 || index >= len(c.Inventory) || emptySlot(c.Inventory[index]) {
 		return
 	}
 	st := c.Inventory[index]
@@ -90,7 +92,7 @@ func (g *Game) useItem(p *Player, index int) {
 	if slot := g.equipSlot(&st); slot != "" {
 		taken, _ := inv.TakeAt(index, 1)
 		if old := c.Equip[slot]; old != nil {
-			inv.AddStack(*old)
+			c.Inventory[index] = *old
 		}
 		c.Equip[slot] = &taken
 		p.S = g.computeStats(c)
@@ -164,6 +166,9 @@ func (g *Game) useItem(p *Player, index int) {
 
 func (g *Game) quickPotion(p *Player) {
 	for i, s := range p.Ch.Inventory {
+		if emptySlot(s) {
+			continue
+		}
 		if def := g.pack.Item(s.Item); def != nil && s.G == nil && def.Type == "potion" && def.Heal > 0 {
 			g.useItem(p, i)
 			return
@@ -173,7 +178,8 @@ func (g *Game) quickPotion(p *Player) {
 }
 
 func (g *Game) dropFromInventory(p *Player, index int) {
-	if index < 0 || index >= len(p.Ch.Inventory) {
+	p.Ch.inv(g.pack)
+	if index < 0 || index >= len(p.Ch.Inventory) || emptySlot(p.Ch.Inventory[index]) {
 		return
 	}
 	qty := p.Ch.Inventory[index].Qty

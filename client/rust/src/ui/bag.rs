@@ -1,8 +1,8 @@
-//! The bag: a WoW/Minecraft-style grid of item slots with icons, stack counts
-//! and rarity borders, plus a paper-doll of the nine equipment slots.
+//! The bag: a fixed grid of slots that stay where the player puts them,
+//! plus a paper-doll of the nine equipment slots.
 //!
-//! Right-click or double-click uses / equips, Shift+right-click drops,
-//! right-click on equipment takes it off. Hover shows the item's tooltip.
+//! Left click picks up or places a stack. Drag rearranges. Right click uses
+//! or equips. Shift+right-click drops. Right-click on equipment takes it off.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -11,10 +11,10 @@ use godot::classes::control::{FocusMode, MouseFilter, SizeFlags};
 use godot::classes::texture_rect::{ExpandMode, StretchMode};
 use godot::classes::Input;
 use godot::classes::{
-    Button, CanvasLayer, GridContainer, HBoxContainer, InputEvent, InputEventMouseButton, Label,
-    PanelContainer, StyleBoxFlat, TextureRect, VBoxContainer,
+    Button, CanvasLayer, Control, GridContainer, HBoxContainer, InputEvent, InputEventMouseButton,
+    Label, PanelContainer, StyleBoxFlat, Texture2D, TextureRect, VBoxContainer,
 };
-use godot::global::MouseButton;
+use godot::global::{Key, MouseButton};
 use godot::prelude::*;
 
 use super::icons;
@@ -25,12 +25,30 @@ use crate::net::protocol::Stack;
 use crate::session::Session;
 
 const COLS: i32 = 6;
-const CELL: f32 = 50.0;
+const CELL: f32 = 48.0;
 pub const SLOTS: [&str; 9] = [
     "head", "amulet", "chest", "weapon", "offhand", "hands", "ring", "legs", "feet",
 ];
 const SLOT_ICONS: [&str; 9] = [
     "helm", "amulet", "chest", "sword", "shield", "hands", "ring", "legs", "feet",
+];
+/// Paper-doll layout: 3 columns, empty cells are spacers.
+const DOLL: [Option<usize>; 15] = [
+    None,
+    Some(0),
+    None, // head
+    Some(1),
+    Some(2),
+    Some(6), // amulet chest ring
+    Some(3),
+    Some(5),
+    Some(4), // weapon hands offhand
+    None,
+    Some(7),
+    None, // legs
+    None,
+    Some(8),
+    None, // feet
 ];
 
 struct Cell {
@@ -45,10 +63,13 @@ struct Drag {
     moved: bool,
 }
 
-/// Shared with the slot signals so a drag can finish on the next frame,
-/// after the mouse button is released, possibly over a different slot.
 struct Pointer {
     drag: Option<Drag>,
+    held: Option<usize>,
+}
+
+fn filled(st: &Stack) -> bool {
+    st.qty > 0 && !st.item.is_empty()
 }
 
 fn frame(border: Color, width: i32, bg: Color) -> Gd<StyleBoxFlat> {
@@ -130,59 +151,83 @@ pub struct Bag {
     cells: Vec<Cell>,
     equip: Vec<Cell>,
     gold: Gd<Label>,
+    slots_label: Gd<Label>,
+    cursor: Gd<TextureRect>,
     shown: u64,
+    shown_held: Option<usize>,
     pointer: Rc<RefCell<Pointer>>,
     q: UiQueue,
 }
 
 impl Bag {
     pub fn build(layer: &mut Gd<CanvasLayer>, q: &UiQueue, slots: usize) -> Bag {
-        let width = COLS as f32 * (CELL + 4.0) + 3.0 * (CELL + 12.0) + 52.0;
-        let mut root = panel(
-            Vector2::new(1280.0 - width - 16.0, 214.0),
-            Vector2::new(width, 0.0),
-            0.94,
-        );
+        let mut root = panel(Vector2::new(280.0, 80.0), Vector2::new(620.0, 0.0), 0.96);
         let mut v = VBoxContainer::new_alloc();
-        v.add_theme_constant_override("separation", 6);
+        v.add_theme_constant_override("separation", 8);
         let mut head = HBoxContainer::new_alloc();
-        let mut title = label("Inventory", 16);
+        let mut title = label("Inventory", 18);
         title.set_h_size_flags(SizeFlags::EXPAND_FILL);
         head.add_child(&title);
+        let mut slots_label = label("", 14);
+        slots_label.add_theme_color_override("font_color", Color::from_rgba(0.9, 0.86, 0.75, 0.9));
+        head.add_child(&slots_label);
         let mut gold = label("", 15);
         gold.add_theme_color_override("font_color", Color::from_rgb(1.0, 0.84, 0.35));
         head.add_child(&gold);
         v.add_child(&head);
 
-        // Paper-doll: three rows of three slots.
+        let pointer = Rc::new(RefCell::new(Pointer {
+            drag: None,
+            held: None,
+        }));
+        let mut body = HBoxContainer::new_alloc();
+        body.add_theme_constant_override("separation", 18);
+
+        let mut left = VBoxContainer::new_alloc();
+        left.add_theme_constant_override("separation", 6);
+        let equip_title = label("Equipment", 14);
+        left.add_child(&equip_title);
         let mut doll = GridContainer::new_alloc();
         doll.set_columns(3);
         doll.add_theme_constant_override("h_separation", 6);
-        doll.add_theme_constant_override("v_separation", 4);
-        let pointer = Rc::new(RefCell::new(Pointer { drag: None }));
-        let mut equip = Vec::new();
-        for slot in SLOTS {
-            let s = slot.to_string();
-            let qc = q.clone();
-            let c = cell(CELL + 6.0, move |button, _at| {
-                if button == MouseButton::LEFT {
-                    push(&qc, UiEvent::Unequip(s.clone()));
+        doll.add_theme_constant_override("v_separation", 6);
+        let mut equip: Vec<Option<Cell>> = (0..SLOTS.len()).map(|_| None).collect();
+        for entry in DOLL {
+            match entry {
+                Some(i) => {
+                    let slot = SLOTS[i].to_string();
+                    let qc = q.clone();
+                    let ptr = pointer.clone();
+                    let c = cell(CELL + 8.0, move |button, _at| {
+                        if button == MouseButton::RIGHT || button == MouseButton::LEFT {
+                            if ptr.borrow().held.is_some() {
+                                return;
+                            }
+                            push(&qc, UiEvent::Unequip(slot.clone()));
+                        }
+                    });
+                    doll.add_child(&c.button);
+                    equip[i] = Some(c);
                 }
-            });
-            doll.add_child(&c.button);
-            equip.push(c);
+                None => {
+                    let mut spacer = Control::new_alloc();
+                    spacer.set_custom_minimum_size(Vector2::new(CELL + 8.0, CELL + 8.0));
+                    spacer.set_mouse_filter(MouseFilter::IGNORE);
+                    doll.add_child(&spacer);
+                }
+            }
         }
-        // Paper-doll on the left, bag grid on the right.
-        let mut body = HBoxContainer::new_alloc();
-        body.add_theme_constant_override("separation", 16);
-        body.add_child(&doll);
+        left.add_child(&doll);
+        body.add_child(&left);
 
+        let mut right = VBoxContainer::new_alloc();
+        right.add_theme_constant_override("separation", 6);
         let mut hint = label(
-            "Left click uses or equips. Drag to rearrange 1–9. Right click drops.",
+            "LMB pick up / place · drag to move · RMB use or equip · Shift+RMB drop",
             12,
         );
-        hint.set_modulate(Color::from_rgba(1.0, 1.0, 1.0, 0.55));
-        v.add_child(&hint);
+        hint.set_modulate(Color::from_rgba(1.0, 1.0, 1.0, 0.6));
+        right.add_child(&hint);
 
         let mut grid = GridContainer::new_alloc();
         grid.set_columns(COLS);
@@ -193,8 +238,14 @@ impl Bag {
             let ptr = pointer.clone();
             let qc = q.clone();
             let mut c = cell(CELL, move |button, at| {
+                let shift = Input::singleton().is_physical_key_pressed(Key::SHIFT);
                 if button == MouseButton::RIGHT {
-                    push(&qc, UiEvent::DropItem(i as i64));
+                    if shift {
+                        push(&qc, UiEvent::DropItem(i as i64));
+                    } else {
+                        ptr.borrow_mut().held = None;
+                        push(&qc, UiEvent::UseItem(i as i64));
+                    }
                     return;
                 }
                 if button == MouseButton::LEFT {
@@ -217,17 +268,33 @@ impl Bag {
             grid.add_child(&c.button);
             cells.push(c);
         }
-        body.add_child(&grid);
+        right.add_child(&grid);
+        body.add_child(&right);
         v.add_child(&body);
         root.add_child(&v);
         root.set_visible(false);
         layer.add_child(&root);
+
+        let mut cursor = TextureRect::new_alloc();
+        cursor.set_expand_mode(ExpandMode::IGNORE_SIZE);
+        cursor.set_stretch_mode(StretchMode::KEEP_ASPECT_CENTERED);
+        cursor.set_size(Vector2::new(40.0, 40.0));
+        cursor.set_mouse_filter(MouseFilter::IGNORE);
+        cursor.set_visible(false);
+        layer.add_child(&cursor);
+
         Bag {
             root,
             cells,
-            equip,
+            equip: equip
+                .into_iter()
+                .map(|c| c.expect("paper-doll slot"))
+                .collect(),
             gold,
+            slots_label,
+            cursor,
             shown: u64::MAX,
+            shown_held: None,
             pointer,
             q: q.clone(),
         }
@@ -244,13 +311,23 @@ impl Bag {
             self.root.reset_size();
             let size = self.root.get_size();
             let view = self.root.get_viewport_rect().size;
-            self.root
-                .set_position(Vector2::new((view.x - size.x - 16.0).max(12.0), 214.0));
+            self.root.set_position(Vector2::new(
+                ((view.x - size.x) * 0.5).max(12.0),
+                ((view.y - size.y) * 0.5).max(48.0),
+            ));
+        } else {
+            self.clear_held();
         }
     }
 
+    fn clear_held(&mut self) {
+        self.pointer.borrow_mut().held = None;
+        self.pointer.borrow_mut().drag = None;
+        self.cursor.set_visible(false);
+    }
+
     fn fill(c: &mut Cell, st: Option<&Stack>, s: &Session, empty_icon: Option<&str>) {
-        match st {
+        match st.filter(|st| filled(st)) {
             Some(st) => {
                 c.icon.set_texture(&icons::icon(st, &s.catalog));
                 c.icon.set_modulate(Color::WHITE);
@@ -291,9 +368,7 @@ impl Bag {
                             .set_texture(&icons::icon_of(k, Color::from_rgb(0.5, 0.5, 0.5)));
                         c.icon.set_modulate(Color::from_rgba(1.0, 1.0, 1.0, 0.18));
                     }
-                    None => c
-                        .icon
-                        .set_texture(Gd::<godot::classes::Texture2D>::null_arg()),
+                    None => c.icon.set_texture(Gd::<Texture2D>::null_arg()),
                 }
                 c.count.set_text("");
                 c.button.add_theme_stylebox_override(
@@ -309,12 +384,13 @@ impl Bag {
         }
     }
 
-    /// A left click uses the item. A drag onto another slot swaps them,
-    /// which is how keys 1–9 get the items you want.
-    fn finish_drag(&mut self, filled: usize) {
-        if self.pointer.borrow().drag.is_none() {
-            return;
-        }
+    fn slot_at(&self, pos: Vector2) -> Option<usize> {
+        self.cells
+            .iter()
+            .position(|cell| cell.button.get_global_rect().contains_point(pos))
+    }
+
+    fn finish_pointer(&mut self, inventory: &[Stack]) {
         let pos = self
             .root
             .get_viewport()
@@ -332,34 +408,80 @@ impl Bag {
         let Some(drag) = self.pointer.borrow_mut().drag.take() else {
             return;
         };
-        if drag.from >= filled {
-            return;
-        }
         if drag.moved {
-            if let Some(to) = self
-                .cells
-                .iter()
-                .position(|cell| cell.button.get_global_rect().contains_point(pos))
-            {
-                if to != drag.from && to < filled {
+            if let Some(to) = self.slot_at(pos) {
+                if to != drag.from {
                     push(&self.q, UiEvent::Swap(drag.from as i64, to as i64));
+                    self.pointer.borrow_mut().held = None;
                 }
             }
-        } else {
-            push(&self.q, UiEvent::UseItem(drag.from as i64));
+            return;
+        }
+        let held = self.pointer.borrow().held;
+        match held {
+            Some(from) if from == drag.from => {
+                self.pointer.borrow_mut().held = None;
+            }
+            Some(from) => {
+                push(&self.q, UiEvent::Swap(from as i64, drag.from as i64));
+                self.pointer.borrow_mut().held = None;
+            }
+            None => {
+                if inventory.get(drag.from).is_some_and(filled) {
+                    self.pointer.borrow_mut().held = Some(drag.from);
+                }
+            }
         }
     }
 
+    fn refresh_cursor(&mut self, s: &Session) {
+        let held = self.pointer.borrow().held;
+        let Some(i) = held else {
+            self.cursor.set_visible(false);
+            return;
+        };
+        let Some(st) = s.inventory.get(i).filter(|st| filled(st)) else {
+            self.pointer.borrow_mut().held = None;
+            self.cursor.set_visible(false);
+            return;
+        };
+        if !self.root.is_visible() {
+            self.clear_held();
+            return;
+        }
+        self.cursor.set_texture(&icons::icon(st, &s.catalog));
+        if let Some(view) = self.root.get_viewport() {
+            let mouse = view.get_mouse_position();
+            self.cursor.set_position(mouse + Vector2::new(10.0, 10.0));
+        }
+        self.cursor.set_visible(true);
+    }
+
     pub fn update(&mut self, s: &Session) {
-        self.finish_drag(s.inventory.len());
+        if self.root.is_visible() {
+            self.finish_pointer(&s.inventory);
+        } else {
+            self.clear_held();
+        }
+        let used = s.inventory.iter().filter(|st| filled(st)).count();
+        self.slots_label.set_text(&format!(
+            "{used}/{}",
+            s.inventory.len().max(self.cells.len())
+        ));
         self.gold
-            .set_text(&format!("{} {}", s.you.gold, tr("Gold")));
-        if s.inv_version == self.shown {
+            .set_text(&format!("  {} {}", s.you.gold, tr("Gold")));
+        self.refresh_cursor(s);
+        let held = self.pointer.borrow().held;
+        if s.inv_version == self.shown && held == self.shown_held {
             return;
         }
         self.shown = s.inv_version;
+        self.shown_held = held;
         for (i, c) in self.cells.iter_mut().enumerate() {
             Self::fill(c, s.inventory.get(i), s, None);
+            if held == Some(i) {
+                c.icon.set_modulate(Color::from_rgba(1.0, 1.0, 1.0, 0.35));
+            }
         }
         for (i, c) in self.equip.iter_mut().enumerate() {
             Self::fill(c, s.equip.get(SLOTS[i]), s, Some(SLOT_ICONS[i]));

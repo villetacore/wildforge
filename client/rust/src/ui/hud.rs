@@ -812,7 +812,11 @@ impl Hud {
         if s.inv_version != self.shown_version {
             self.shown_version = s.inv_version;
             for (i, slot) in self.slots.iter_mut().enumerate() {
-                match s.inventory.get(i) {
+                match s
+                    .inventory
+                    .get(i)
+                    .filter(|st| st.qty > 0 && !st.item.is_empty())
+                {
                     Some(st) => {
                         slot.set_button_icon(&super::icons::icon(st, &s.catalog));
                         let qty = if st.qty > 1 {
