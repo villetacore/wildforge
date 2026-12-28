@@ -1,4 +1,4 @@
-//! Procedural 64x64 item icons: a silhouette per item kind, filled with the
+//! Painted loot with fallback procedural 64x64 item icons: a silhouette per item kind, filled with the
 //! item's colour, shaded top-left to bottom-right, with a dark outline, a
 //! highlight and a soft drop shadow. Cached per (kind, colour).
 
@@ -97,7 +97,158 @@ pub fn kind_of(st: &Stack, catalog: &Catalog) -> (String, Color) {
     (kind.to_string(), color)
 }
 
+pub fn painted(id: &str) -> Option<Gd<Texture2D>> {
+    let id = id.strip_prefix("gear:").unwrap_or(id);
+    if let Some(t) = CACHE.with(|c| c.borrow().get(id).cloned()) {
+        return Some(t);
+    }
+    macro_rules! images {
+        ($($name:literal),*) => {
+            match id {
+                $($name => include_bytes!(concat!("../../../../content/icons/", $name, ".png")).as_slice(),)*
+                _ => return None,
+            }
+        };
+    }
+    let bytes = images!(
+        "wood",
+        "yew_wood",
+        "ironwood",
+        "elderwood",
+        "stone",
+        "copper_ore",
+        "iron_ore",
+        "steel_ingot",
+        "silver_ore",
+        "mithril_ore",
+        "adamant_ore",
+        "crystal",
+        "amber",
+        "sapphire",
+        "ruby",
+        "onyx",
+        "slime_gel",
+        "hide",
+        "thick_hide",
+        "drake_scale",
+        "bone",
+        "linen",
+        "wool",
+        "silk",
+        "venom_sac",
+        "bat_wing",
+        "grave_dust",
+        "brimstone",
+        "raw_meat",
+        "herb",
+        "arcane_dust",
+        "fire_essence",
+        "frost_essence",
+        "storm_essence",
+        "shadow_essence",
+        "holy_relic",
+        "blood_vial",
+        "potion",
+        "big_potion",
+        "mana_potion",
+        "antidote",
+        "cure_disease",
+        "ale",
+        "stew",
+        "bread",
+        "pet_food",
+        "tame_rope",
+        "pet_wolf_pup",
+        "pet_black_cat",
+        "pet_raven",
+        "pet_piglet",
+        "pet_baby_drake",
+        "pet_vintokryl",
+        "wood_sword",
+        "stone_sword",
+        "iron_sword",
+        "crystal_blade",
+        "fire_blade",
+        "leather_armor",
+        "bone_armor",
+        "iron_armor",
+        "crystal_armor",
+        "dragon_mail",
+        "wood_pickaxe",
+        "stone_axe",
+        "iron_pickaxe",
+        "iron_axe",
+        "mithril_pickaxe",
+        "mithril_axe",
+        "tome_frost_shard",
+        "tome_spark",
+        "tome_ignite",
+        "tome_poison_cloud",
+        "tome_frost_nova",
+        "tome_renew",
+        "tome_arcane_shield",
+        "tome_fireball",
+        "tome_chain_lightning",
+        "tome_shadow_bolt",
+        "tome_drain_life",
+        "tome_haste",
+        "tome_smite",
+        "tome_greater_heal",
+        "tome_meteor",
+        "tome_blizzard",
+        "ashen_token",
+        "prime_pelt",
+        "hexweed_root",
+        "waystone_charm",
+        "sword",
+        "longsword",
+        "axe",
+        "greataxe",
+        "mace",
+        "warhammer",
+        "dagger",
+        "spear",
+        "staff",
+        "wand",
+        "shield",
+        "buckler",
+        "tome",
+        "helm",
+        "hood",
+        "cuirass",
+        "jerkin",
+        "robe",
+        "greaves",
+        "breeches",
+        "gauntlets",
+        "gloves",
+        "sabatons",
+        "boots",
+        "ring",
+        "amulet",
+        "gold",
+        "chest",
+        "key",
+        "scroll",
+        "bag",
+        "torch"
+    );
+    let mut image = Image::new_gd();
+    if image.load_png_from_buffer(&PackedByteArray::from(bytes)) != godot::global::Error::OK {
+        return None;
+    }
+    image.fix_alpha_edges();
+    image.generate_mipmaps();
+    let tex: Gd<Texture2D> = ImageTexture::create_from_image(&image)?.upcast();
+    CACHE.with(|c| c.borrow_mut().insert(id.into(), tex.clone()));
+    Some(tex)
+}
+
 pub fn icon(st: &Stack, catalog: &Catalog) -> Gd<Texture2D> {
+    let id = st.g.as_ref().map_or(st.item.as_str(), |g| g.base.as_str());
+    if let Some(tex) = painted(id) {
+        return tex;
+    }
     let (kind, color) = kind_of(st, catalog);
     icon_of(&kind, color)
 }

@@ -110,6 +110,7 @@ fn cell(size: f32, on_press: impl Fn(MouseButton, Vector2) + 'static) -> Cell {
     let mut icon = TextureRect::new_alloc();
     icon.set_expand_mode(ExpandMode::IGNORE_SIZE);
     icon.set_stretch_mode(StretchMode::KEEP_ASPECT_CENTERED);
+    icon.set_texture_filter(godot::classes::canvas_item::TextureFilter::LINEAR_WITH_MIPMAPS);
     icon.set_position(Vector2::new(4.0, 4.0));
     icon.set_size(Vector2::new(size - 8.0, size - 8.0));
     icon.set_mouse_filter(MouseFilter::IGNORE);

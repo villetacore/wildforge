@@ -59,6 +59,7 @@ const ENEMIES: [EnemyArt; 15] = [
 ];
 
 pub(super) struct Sheets {
+    residents: Gd<Texture2D>,
     knight: Gd<Texture2D>,
     enemies: [OnceCell<Gd<Texture2D>>; ENEMIES.len()],
     shadow: Gd<ShaderMaterial>,
@@ -67,6 +68,9 @@ pub(super) struct Sheets {
 impl Sheets {
     pub fn new() -> Self {
         Self {
+            residents: load_sheet(include_bytes!(
+                "../../../../content/environment/residents.png"
+            )),
             knight: load_sheet(HERO_SHEET),
             enemies: std::array::from_fn(|_| OnceCell::new()),
             shadow: shadow_material(),
@@ -87,6 +91,61 @@ impl Sheets {
         Some(self.build(texture, Sheet::Monster, art.height, art.hover, tint))
     }
 
+    pub fn resident(&self, id: &str) -> Option<(ActorModel, PaintedActor)> {
+        const ROLES: &[&str] = &[
+            "innkeeper",
+            "board",
+            "courtesan",
+            "merchant",
+            "blacksmith",
+            "enchanter",
+            "trainer",
+            "healer",
+            "barber",
+            "stablemaster",
+            "exotic",
+            "quartermaster",
+            "guard",
+            "citizen",
+            "farmer",
+            "hunter",
+            "witch",
+            "nomad",
+            "miner",
+            "hermit",
+            "pilgrim",
+            "peddler",
+            "warden",
+            "riftwarden",
+            "waystone",
+            "shrine",
+            "king",
+            "wolf",
+            "cat",
+            "bird",
+            "boar",
+            "drake",
+            "vintokryl",
+            "chicken",
+            "goat",
+            "sheep",
+        ];
+        let index = ROLES.iter().position(|v| *v == id)? as i32;
+        let hover = if matches!(id, "bird" | "vintokryl") {
+            0.9
+        } else {
+            0.0
+        };
+        let height = if index >= 27 { 1.35 } else { 2.0 };
+        Some(self.build(
+            &self.residents,
+            Sheet::Resident(index),
+            height,
+            hover,
+            Color::WHITE,
+        ))
+    }
+
     fn build(
         &self,
         texture: &Gd<Texture2D>,
@@ -100,6 +159,7 @@ impl Sheets {
         let (columns, rows) = match sheet {
             Sheet::Knight => (22, 4),
             Sheet::Monster => (10, 4),
+            Sheet::Resident(_) => (6, 6),
         };
         let mut sprite = sprite_from_texture(texture, columns, rows, WORLD_SPAN / FRAME);
         let basis = camera::isometric_basis();
@@ -136,6 +196,8 @@ pub(super) fn load_sheet(bytes: &[u8]) -> Gd<Texture2D> {
         image.load_png_from_buffer(&PackedByteArray::from(bytes)),
         Error::OK
     );
+    image.fix_alpha_edges();
+    image.generate_mipmaps();
     ImageTexture::create_from_image(&image)
         .expect("painted sprite atlas")
         .upcast()
@@ -152,7 +214,7 @@ pub(super) fn sprite_from_texture(
     sprite.set_hframes(columns);
     sprite.set_vframes(rows);
     sprite.set_pixel_size(pixel_size);
-    sprite.set_texture_filter(TextureFilter::LINEAR);
+    sprite.set_texture_filter(TextureFilter::LINEAR_WITH_MIPMAPS);
     sprite.set_alpha_cut_mode(AlphaCutMode::DISCARD);
     sprite.set_alpha_scissor_threshold(0.24);
     sprite.set_cast_shadows_setting(ShadowCastingSetting::OFF);
@@ -179,6 +241,7 @@ fn shadow_material() -> Gd<ShaderMaterial> {
 enum Sheet {
     Knight,
     Monster,
+    Resident(i32),
 }
 
 pub(super) struct PaintedActor {
@@ -208,7 +271,7 @@ pub(super) struct Motion<'a> {
 
 impl PaintedActor {
     pub fn draw(&mut self, motion: Motion<'_>) {
-        let direction = ((motion.yaw / FRAC_PI_2).round() as i32).rem_euclid(4);
+        let mut direction = ((motion.yaw / FRAC_PI_2).round() as i32).rem_euclid(4);
         let action_progress = attack_progress(motion.action, motion.elapsed, motion.swing);
         let lift = motion.pose.map_or(0.0, |pose| pose.lift);
         let run = motion.speed > 0.3;
@@ -224,8 +287,19 @@ impl PaintedActor {
                     (motion.clock / 1.1 * 6.0) as i32 % 6
                 }
             }
+            Sheet::Resident(index) => {
+                direction = index / 6;
+                self.sprite.set_flip_h(motion.yaw.sin() > motion.yaw.cos());
+                index % 6
+            }
             Sheet::Monster => monster_frame(&motion, run, phase),
         };
+        let lift = lift
+            + if matches!(self.sheet, Sheet::Resident(27..)) && run {
+                (phase * TAU).sin().abs() * 0.13
+            } else {
+                0.0
+            };
         let hover = self.hover * (1.0 + (motion.clock * 4.7).sin() * 0.20);
         let ahead = Vector3::new(motion.yaw.sin(), 0.0, motion.yaw.cos());
         let windup = if enemy && frame == 6 {

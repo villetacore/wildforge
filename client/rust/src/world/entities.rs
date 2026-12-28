@@ -342,7 +342,7 @@ impl Actor {
 }
 
 struct GroundItem {
-    node: Gd<MeshInstance3D>,
+    node: Gd<Node3D>,
     pos: Vector3,
     t: f32,
 }
@@ -714,14 +714,20 @@ impl Entities {
 
     pub fn spawn_npcs(&mut self, list: &[NpcInfo], lib: &ContentLibrary) {
         for n in list {
-            let model = if n.role == "board" {
-                notice_board(lib)
-            } else if n.outfit == "object" {
-                ActorModel::empty(2.2)
+            let mut painted = None;
+            let model = if n.outfit != "object" {
+                if let Some((model, art)) = self.sheets.resident(&n.role) {
+                    painted = Some(art);
+                    model
+                } else if n.role == "board" {
+                    notice_board(lib)
+                } else {
+                    npc_rig(&n.role)
+                        .and_then(|(file, w, o)| super::rig::character(lib, file, w, o, None))
+                        .unwrap_or_else(|| models::humanoid(lib, &outfit_style(n)))
+                }
             } else {
-                npc_rig(&n.role)
-                    .and_then(|(file, w, o)| super::rig::character(lib, file, w, o, None))
-                    .unwrap_or_else(|| models::humanoid(lib, &outfit_style(n)))
+                ActorModel::empty(2.2)
             };
             let label = if n.outfit == "object" {
                 format!(
@@ -746,6 +752,7 @@ impl Entities {
                 n.y,
                 false,
             );
+            a.painted = painted;
             a.fixed_yaw = Some(n.yaw);
             a.label.set_font_size(26);
             a.label.set_visibility_range_end(46.0);
@@ -773,9 +780,15 @@ impl Entities {
         for p in list {
             seen.insert(p.id);
             if !self.pets.contains_key(&p.id) {
-                let model = models::actor(&p.model, lib, &p.tex, parse_color(&p.color));
+                let (model, painted) = match self.sheets.resident(&p.model) {
+                    Some((model, art)) => (model, Some(art)),
+                    None => (
+                        models::actor(&p.model, lib, &p.tex, parse_color(&p.color)),
+                        None,
+                    ),
+                };
                 let scale = if p.scale > 0.0 { p.scale } else { 0.7 };
-                let a = self.spawn_actor(
+                let mut a = self.spawn_actor(
                     model,
                     scale,
                     "",
@@ -785,6 +798,7 @@ impl Entities {
                     p.y,
                     p.model == "slime",
                 );
+                a.painted = painted;
                 self.pets.insert(p.id, a);
             }
             let a = self.pets.get_mut(&p.id).unwrap();
@@ -814,7 +828,23 @@ impl Entities {
                         None => ("gold", Color::from_rgb(1.0, 0.82, 0.2)),
                     }
                 };
-                let mut node = models::ground_item(lib, kind, color);
+                let mut node = Node3D::new_alloc();
+                let art_id = if kind == "gold" {
+                    "gold"
+                } else {
+                    it.item.as_str()
+                };
+                if let Some(tex) = crate::ui::icons::painted(art_id) {
+                    let mut sprite = super::painted::sprite_from_texture(&tex, 1, 1, 0.89 / 96.0);
+                    sprite
+                        .set_alpha_cut_mode(godot::classes::sprite_base_3d::AlphaCutMode::DISABLED);
+                    let basis = super::camera::isometric_basis();
+                    sprite.set_basis(basis);
+                    sprite.set_position(basis.col_c() * 0.32);
+                    node.add_child(&sprite);
+                } else {
+                    node.add_child(&models::ground_item(lib, kind, color));
+                }
                 if kind == "gear" && it.color != "#d8d8d8" {
                     let mut beam = models::instance(
                         &models::cylinder(0.04, 0.12, 3.0, 10),
@@ -994,7 +1024,6 @@ impl Entities {
             it.t += delta;
             it.node
                 .set_position(it.pos + Vector3::new(0.0, 0.35 + (it.t * 3.0).sin() * 0.08, 0.0));
-            it.node.set_rotation(Vector3::new(0.0, it.t * 1.8, 0.0));
         }
         match self.enemies.get(&self.target) {
             Some(a) => {
